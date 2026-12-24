@@ -19,7 +19,7 @@ internal object TsubasaPortInput {
         val endText = text.substring(dash + 1).trim(' ')
         val start = port(startText) ?: return null
         val end = port(endText) ?: return null
-        if (end < start || end - start > 63) return null
+        if (end <= start) return null
         return Endpoint(start, "$startText-$endText")
     }
 

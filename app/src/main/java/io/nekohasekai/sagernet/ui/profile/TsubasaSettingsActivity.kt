@@ -66,7 +66,8 @@ class TsubasaSettingsActivity : ProfileSettingsActivity<TsubasaBean>() {
             val range = TsubasaPortInput.range(raw)
             if (range == null) {
                 rangePreference.rejectInput(
-                    "Use start-end (1–65535, start ≤ end, up to 64 ports), or clear to disable.",
+                    "Enter a range such as 30000-50000. Both ports must be between 1 and 65535, " +
+                        "and the first must be less than the last. Clear this field to disable the configured range.",
                 )
             } else {
                 rangePreference.commitNormalized(raw, range)
@@ -81,7 +82,10 @@ class TsubasaSettingsActivity : ProfileSettingsActivity<TsubasaBean>() {
                 val raw = newValue as String
                 val endpoint = TsubasaPortInput.endpoint(raw)
                 if (endpoint == null) {
-                    rejectInput("Use a port from 1 to 65535, or a valid range of up to 64 ports.")
+                    rejectInput(
+                        "Enter a port from 1 to 65535, or a range of such ports in start-end format. " +
+                            "The first port in a range must be less than the last.",
+                    )
                 } else {
                     // Move the range to its own preference immediately so it can be
                     // edited or cleared without a stale server-port value overriding it.

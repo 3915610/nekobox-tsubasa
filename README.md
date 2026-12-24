@@ -9,7 +9,7 @@ NekoBox + Tsubasa 是 NekoBox 的 Android 分支，原生支持 Tsubasa 协议�
 
 ## 下载与安装
 
-从 [GitHub Releases](https://github.com/3915610/nekobox-tsubasa/releases) 下载 APK。当前版本为 **`v1.4.2-tsubasa.8`**（`versionCode 243`），包名为 `moe.nb4a`，仅支持 `arm64-v8a`。`geosite` / `geoip` 规则集随包内置，首次启动时自动补齐。
+从 [GitHub Releases](https://github.com/3915610/nekobox-tsubasa/releases) 下载 APK。当前版本为 **`v1.4.2-tsubasa.12`**（`versionCode 247`），包名为 `moe.nb4a`，仅支持 `arm64-v8a`。`geosite` / `geoip` 规则集随包内置，首次启动时自动补齐。
 
 **从官方版迁移**：本项目采用自签名，与官方版签名不同，不能覆盖安装。备份格式兼容，请按以下顺序迁移：
 
@@ -52,6 +52,13 @@ NekoBox + Tsubasa 是 NekoBox 的 Android 分支，原生支持 Tsubasa 协议�
 | `paths` | 整数 | — | 路径数，取值范围为 `1`–`16` |
 
 “—”表示未说明默认值，不表示该字段可以省略。
+
+### 端口跳跃
+
+Tsubasa 节点编辑页可设置端口跳跃（类似 Hysteria2）：客户端每隔固定秒数把新会话的握手目的端口推进到端口段内的下一个端口，旧会话排空、已有数据流不断。
+
+- `Port Range`：端口段，格式 `起-止`。小段如 `15300-15307`；大段如 `30000-50000`（服务器端口保持入口端口，如 `15300`，服务端单口监听并用 iptables REDIRECT 把整段 UDP 映射到入口端口）。也可直接在服务器端口字段填整段，保存时自动拆分；清空 `Port Range` 关闭已配置的段。
+- `Port Hop Seconds`：跳跃间隔（秒），`0` 为关闭，启用时最小 `5`。
 
 ### 本地代理
 
