@@ -66,11 +66,28 @@ class TsubasaVpnService : VpnService() {
 
         private val numberKeys = arrayOf(
             "fecGen", "fecMin", "fecTarget", "paths", "wireMtu", "tunMtu",
-            "keepaliveSeconds", "hopSeconds"
+            "keepaliveSeconds", "hopSeconds", "portHopSeconds"
         )
         private val boolKeys = arrayOf(
             "obfs", "fec", "harq", "blockIPv6", "calibrate", "pmtu", "reorder"
         )
+
+        private val portRangeLogPattern = Regex("[0-9]+-[0-9]+")
+
+        private fun effectivePortRange(c: JSONObject): String {
+            if (!c.has("portRange")) return "absent"
+            val value = c.opt("portRange")
+            if (value !is String) return "other"
+            if (value.isEmpty()) return "empty"
+            if (!portRangeLogPattern.matches(value)) return "invalid"
+            val separator = value.indexOf('-')
+            val first = value.substring(0, separator).toIntOrNull() ?: return "invalid"
+            val last = value.substring(separator + 1).toIntOrNull() ?: return "invalid"
+            if (first !in 1..65535 || last !in 1..65535 || last <= first) {
+                return "invalid"
+            }
+            return value
+        }
 
         private fun effective(c: JSONObject): String = buildString {
             for (key in boolKeys) {
@@ -79,6 +96,9 @@ class TsubasaVpnService : VpnService() {
             for (key in numberKeys) {
                 append("$key=${c.opt(key) as? Number ?: "absent/nonnumeric"} ")
             }
+            append("portRange=")
+            append(effectivePortRange(c))
+            append(' ')
             // Unknown free-form strings, including a custom prefix, stay private.
             append("transport=")
             append(when (c.optString("transport")) {
