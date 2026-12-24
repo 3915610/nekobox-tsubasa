@@ -60,6 +60,7 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
 
     @Volatile private var engineState = "connecting"
     private var speedJob: kotlinx.coroutines.Job? = null
+    private var mixed: TsubasaMixedProxy? = null
 
     @Synchronized
     internal fun postTsubasaNotificationSpeed(job: kotlinx.coroutines.Job, speed: SpeedDisplayData) {
@@ -120,11 +121,27 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
         if (engineState == "stopped" || data.proxy !== this) return
         engineState = value
         if (value != "connected") {
+            mixed?.close()
+            mixed = null
             speedJob?.cancel()
             speedJob = null
             if (value == "connecting" && data.state == BaseService.State.Connected)
                 data.changeState(BaseService.State.Connecting)
             return
+        }
+        if (mixed == null) {
+            try {
+                val ctx = checkNotNull(DataStore.vpnService) { "VPN service unavailable" }
+                val listener = TsubasaMixedProxy(
+                    ctx.getSystemService(ConnectivityManager::class.java),
+                    if (DataStore.allowAccess) "0.0.0.0" else "127.0.0.1",
+                    DataStore.mixedPort
+                )
+                mixed = listener
+                listener.start()
+            } catch (e: Exception) {
+                Logs.w("[tsubasa] mixed unavailable: $e")
+            }
         }
         if (data.state != BaseService.State.Connecting) return
         data.changeState(BaseService.State.Connected)
@@ -176,6 +193,8 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
     override fun close() {
         if (isTsubasa) synchronized(this) {
             engineState = "stopped"
+            mixed?.close()
+            mixed = null
             speedJob?.cancel()
             speedJob = null
         }
