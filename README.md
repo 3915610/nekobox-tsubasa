@@ -9,7 +9,7 @@ NekoBox + Tsubasa 是 NekoBox 的 Android 分支，原生支持 Tsubasa 协议�
 
 ## 下载与安装
 
-从 [GitHub Releases](https://github.com/3915610/nekobox-tsubasa/releases) 下载 APK。当前版本为 **`v1.4.2-tsubasa.12`**（`versionCode 247`），包名为 `moe.nb4a`，仅支持 `arm64-v8a`。`geosite` / `geoip` 规则集随包内置，首次启动时自动补齐。
+从 [GitHub Releases](https://github.com/3915610/nekobox-tsubasa/releases) 下载 APK。当前版本为 **`v1.4.2-tsubasa.13`**（`versionCode 248`），包名为 `moe.nb4a`，仅支持 `arm64-v8a`。`geosite` / `geoip` 规则集随包内置，首次启动时自动补齐。
 
 **从官方版迁移**：本项目采用自签名，与官方版签名不同，不能覆盖安装。备份格式兼容，请按以下顺序迁移：
 
