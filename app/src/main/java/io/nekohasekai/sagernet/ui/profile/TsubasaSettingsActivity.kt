@@ -20,7 +20,7 @@ class TsubasaSettingsActivity : ProfileSettingsActivity<TsubasaBean>() {
         DataStore.serverPassword = password
         DataStore.profileCacheStore.putBoolean("tsubasaFec", fec)
         DataStore.profileCacheStore.putBoolean("tsubasaObfs", obfs)
-        DataStore.profileCacheStore.putInt("tsubasaPaths", paths)
+        DataStore.profileCacheStore.putString("tsubasaPaths", (paths ?: 4).coerceIn(1, 16).toString())
         DataStore.profileCacheStore.putString("tsubasaExtra", extra)
     }
 
@@ -31,7 +31,8 @@ class TsubasaSettingsActivity : ProfileSettingsActivity<TsubasaBean>() {
         password = DataStore.serverPassword
         fec = DataStore.profileCacheStore.getBoolean("tsubasaFec", true)
         obfs = DataStore.profileCacheStore.getBoolean("tsubasaObfs", false)
-        paths = DataStore.profileCacheStore.getInt("tsubasaPaths", 4).coerceIn(1, 16)
+        paths = DataStore.profileCacheStore.getString("tsubasaPaths")
+            ?.trim()?.toIntOrNull()?.coerceIn(1, 16) ?: 4
         extra = DataStore.profileCacheStore.getString("tsubasaExtra", "") ?: ""
     }
 
