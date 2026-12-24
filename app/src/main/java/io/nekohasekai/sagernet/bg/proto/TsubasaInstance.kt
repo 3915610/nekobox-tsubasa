@@ -41,6 +41,7 @@ object TsubasaInstance {
         val ctx = DataStore.vpnService?.applicationContext
             ?: throw IllegalStateException("Tsubasa requires VPN mode")
         val req = Request(ctx, Bundle().apply {
+            putInt(Host.LOG_LEVEL, DataStore.logLevel)
             putString("name", bean.name.orEmpty())
             putString("serverAddress", bean.serverAddress.orEmpty())
             putInt("serverPort", bean.serverPort ?: 15300)
@@ -117,7 +118,8 @@ object TsubasaInstance {
                     }
                     "log" -> {
                         val message = "[tsubasa] session=$id $value"
-                        if (value == "engine topic=error" || !value.startsWith("engine topic=")) {
+                        if (value.startsWith("engine topic=error ") ||
+                            value == "session=$id socket protect failed") {
                             Logs.w(message)
                         } else Logs.i(message)
                     }

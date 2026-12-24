@@ -41,12 +41,12 @@ class TsubasaVpnService : VpnService() {
         const val SID = "session"
         const val KIND = "kind"
         const val VALUE = "value"
+        const val LOG_LEVEL = "logLevel"
 
         private const val TAG = "TsubasaVpnService"
         private const val STOP_BUDGET_MS = 1500L
         private const val REPORT_MS = 30_000L
-        // Only the fixed label (never a match or an engine-supplied value)
-        // leaves this callback. Keep independent budgets for lifecycle events.
+        // Ordered by priority; keep independent budgets for lifecycle events.
         private val topics = arrayOf(
             "error" to arrayOf("error", "fail", "fatal", "denied", "unreachable", "timeout"),
             "disconnect" to arrayOf("disconnect", "closed", "lost connection"),
@@ -120,10 +120,13 @@ class TsubasaVpnService : VpnService() {
 
     private val protectErrors = AtomicLong()
     private val sampledLines = AtomicLong()
+    private val suppressedLines = AtomicLong()
     private val nextSample = Array(topics.size + 1) { AtomicLong() }
+    private var logLevel = 2
 
     private fun counters(): String =
-"protectFailures=${protectErrors.get()} sampled=${sampledLines.get()}"
+        "protectFailures=${protectErrors.get()} sampled=${sampledLines.get()} " +
+            "suppressed=${suppressedLines.get()}"
 
     private val report = object : Runnable {
         override fun run() {
@@ -156,6 +159,7 @@ class TsubasaVpnService : VpnService() {
 
         session = id
         client = peer
+        logLevel = data.getInt(LOG_LEVEL, 2).coerceIn(0, 4)
         try {
             peer.binder.linkToDeath(ownerDeath, 0)
             val bean = TsubasaBean().apply {
@@ -283,14 +287,26 @@ class TsubasaVpnService : VpnService() {
             override fun onLog(line: String) {
                 if (stopping.get()) return
                 val index = topicIndex(line)
+                val topic = topics.getOrNull(index)?.first ?: OTHER_TOPIC
+                if (logLevel <= 1 && topic != "error" && topic != "disconnect") {
+                    suppressedLines.incrementAndGet()
+                    return
+                }
+                val interval = when (topic) {
+                    "error", "disconnect", "handshake", "tunnel" -> 250L
+                    else -> if (logLevel >= 3) 1500L else 5000L
+                }
                 val now = SystemClock.elapsedRealtime()
                 val gate = nextSample[index]
                 val prev = gate.get()
-                if (now < prev || !gate.compareAndSet(prev, now + REPORT_MS)) return
-                val topic = topics.getOrNull(index)?.first ?: OTHER_TOPIC
-                val summary = "engine topic=$topic"
+                if (now < prev || !gate.compareAndSet(prev, now + interval)) {
+                    suppressedLines.incrementAndGet()
+                    return
+                }
+                val summary = "engine topic=$topic ${TsubasaLogScrubber.scrub(line)}"
                 sampledLines.incrementAndGet()
-                Log.i(TAG, "session=$id $summary")
+                if (topic == "error") Log.w(TAG, "session=$id $summary")
+                else Log.i(TAG, "session=$id $summary")
                 send(peer, id, "log", summary)
             }
 
