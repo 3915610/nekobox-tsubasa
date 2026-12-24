@@ -31,18 +31,36 @@ private fun JSONObject.extraObject(): JSONObject = when (val value = opt("extra"
     else -> JSONObject()
 }
 
-private fun TsubasaBean.readPortHop(json: JSONObject, legacy: JSONObject) {
-    portRange = if (json.has("portRange")) json.optString("portRange", "")
-        else legacy.optString("portRange", "")
-    portHopSeconds = if (json.has("portHopSeconds")) json.optInt("portHopSeconds", 0)
-        else legacy.optInt("portHopSeconds", 0)
+private fun JSONObject.portHopValue(key: String): String? =
+    opt(key)?.takeUnless { it === JSONObject.NULL }?.toString()
+
+private fun TsubasaBean.readPortHop(
+    json: JSONObject,
+    legacy: JSONObject,
+    inlineRange: String? = null,
+    rejectInvalidRange: Boolean = false,
+) {
+    // Resolve each field independently. An explicit empty/null top-level range
+    // disables hopping rather than falling back to an older representation.
+    val rawRange = when {
+        json.has("portRange") -> json.portHopValue("portRange")
+        legacy.has("portRange") -> legacy.portHopValue("portRange")
+        else -> inlineRange
+    }
+    val range = TsubasaPortInput.range(rawRange)
+    if (rejectInvalidRange) require(range != null) { "tsubasa link bad portRange" }
+    portRange = range.orEmpty()
+
+    val rawSeconds = if (json.has("portHopSeconds")) json.portHopValue("portHopSeconds")
+        else legacy.portHopValue("portHopSeconds")
+    portHopSeconds = TsubasaPortInput.hopSeconds(rawSeconds)
     legacy.remove("portRange")
     legacy.remove("portHopSeconds")
 }
 
 private fun TsubasaBean.writePortHop(json: JSONObject) {
-    json.put("portRange", portRange ?: "")
-    json.put("portHopSeconds", portHopSeconds ?: 0)
+    json.put("portRange", TsubasaPortInput.range(portRange).orEmpty())
+    json.put("portHopSeconds", TsubasaPortInput.hopSeconds(portHopSeconds?.toString()))
 }
 
 private fun TsubasaBean.cleanExtra(): String {
@@ -63,15 +81,16 @@ fun tsubasaBeanFromJson(json: JSONObject): TsubasaBean {
     val colon = first.lastIndexOf(':')
     require(colon > 0) { "tsubasa link has no server" }
     bean.serverAddress = first.substring(0, colon).trim('[', ']')
-    bean.serverPort = first.substring(colon + 1).toIntOrNull()
+    val endpoint = TsubasaPortInput.endpoint(first.substring(colon + 1))
         ?: throw IllegalArgumentException("tsubasa link bad port")
+    bean.serverPort = endpoint.port
     bean.password = json.optString("password", "")
     bean.fec = json.optBoolean("fec", true)
     bean.obfs = json.optBoolean("obfs", false)
     bean.paths = json.optInt("paths", 4).coerceIn(1, 16)
     // keep every other engine field verbatim for connect time
     val extra = json.extraObject()
-    bean.readPortHop(json, extra)
+    bean.readPortHop(json, extra, inlineRange = endpoint.range, rejectInvalidRange = true)
     val skip = setOf("v", "name", "servers", "password", "fec", "obfs", "paths",
         "extra", "portRange", "portHopSeconds")
     for (k in json.keys()) if (k !in skip) extra.put(k, json.get(k))
@@ -177,7 +196,11 @@ fun tsubasaBeanFromConfigBean(cb: ConfigBean): TsubasaBean {
         val legacy = json.extraObject()
         val needsCleanup = legacy.has("portRange") || legacy.has("portHopSeconds")
         readPortHop(json, legacy)
-        extra = if (needsCleanup) legacy.toString() else json.optString("extra", "")
+        extra = if (needsCleanup) legacy.toString() else when (val raw = json.opt("extra")) {
+            is String -> raw
+            is JSONObject -> raw.toString()
+            else -> ""
+        }
         initializeDefaultValues()
     }
 }

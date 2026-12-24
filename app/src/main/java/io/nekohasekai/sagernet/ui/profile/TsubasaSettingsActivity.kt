@@ -1,6 +1,9 @@
 package io.nekohasekai.sagernet.ui.profile
 
 import android.os.Bundle
+import android.text.InputFilter
+import android.view.inputmethod.EditorInfo
+import android.widget.Toast
 import androidx.preference.EditTextPreference
 import androidx.preference.PreferenceFragmentCompat
 import io.nekohasekai.sagernet.Key
@@ -8,6 +11,7 @@ import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.preference.EditTextPreferenceModifiers
 import io.nekohasekai.sagernet.fmt.tsubasa.TsubasaBean
+import io.nekohasekai.sagernet.fmt.tsubasa.TsubasaPortInput
 
 class TsubasaSettingsActivity : ProfileSettingsActivity<TsubasaBean>() {
 
@@ -22,24 +26,31 @@ class TsubasaSettingsActivity : ProfileSettingsActivity<TsubasaBean>() {
         DataStore.profileCacheStore.putBoolean("tsubasaObfs", obfs)
         DataStore.profileCacheStore.putString("tsubasaPaths", (paths ?: 4).coerceIn(1, 16).toString())
         DataStore.profileCacheStore.putString("tsubasaExtra", extra)
-        DataStore.profileCacheStore.putString("tsubasaPortRange", portRange.orEmpty())
-        DataStore.profileCacheStore.putString("tsubasaPortHopSeconds", (portHopSeconds ?: 0).toString())
+        DataStore.profileCacheStore.putString("tsubasaPortRange", TsubasaPortInput.range(portRange).orEmpty())
+        DataStore.profileCacheStore.putString(
+            "tsubasaPortHopSeconds",
+            TsubasaPortInput.hopSeconds(portHopSeconds?.toString()).toString(),
+        )
     }
 
     override fun TsubasaBean.serialize() {
         name = DataStore.profileName
         serverAddress = DataStore.serverAddress
-        serverPort = DataStore.serverPort
+        // Read the raw preference before its stringToInt adapter can discard a range.
+        val endpoint = TsubasaPortInput.endpoint(DataStore.profileCacheStore.getString(Key.SERVER_PORT))
+        if (endpoint != null) serverPort = endpoint.port
         password = DataStore.serverPassword
         fec = DataStore.profileCacheStore.getBoolean("tsubasaFec", true)
         obfs = DataStore.profileCacheStore.getBoolean("tsubasaObfs", false)
         paths = DataStore.profileCacheStore.getString("tsubasaPaths")
             ?.trim()?.toIntOrNull()?.coerceIn(1, 16) ?: 4
         extra = DataStore.profileCacheStore.getString("tsubasaExtra", "") ?: ""
-        portRange = DataStore.profileCacheStore.getString("tsubasaPortRange").orEmpty().trim()
-        val seconds = DataStore.profileCacheStore.getString("tsubasaPortHopSeconds")
-            ?.trim()?.toIntOrNull() ?: 0
-        portHopSeconds = if (seconds <= 0) 0 else seconds.coerceAtLeast(5)
+        portRange = endpoint?.range
+            ?: TsubasaPortInput.range(DataStore.profileCacheStore.getString("tsubasaPortRange"))
+            ?: TsubasaPortInput.range(portRange).orEmpty()
+        portHopSeconds = TsubasaPortInput.hopSeconds(
+            DataStore.profileCacheStore.getString("tsubasaPortHopSeconds"),
+        )
     }
 
     override fun PreferenceFragmentCompat.createPreferences(
@@ -47,14 +58,91 @@ class TsubasaSettingsActivity : ProfileSettingsActivity<TsubasaBean>() {
         rootKey: String?,
     ) {
         addPreferencesFromResource(R.xml.tsubasa_preferences)
+
+        val rangePreference = findPreference<EditTextPreference>("tsubasaPortRange")!!
+        rangePreference.bindPortText()
+        rangePreference.setOnPreferenceChangeListener { _, newValue ->
+            val raw = newValue as String
+            val range = TsubasaPortInput.range(raw)
+            if (range == null) {
+                rangePreference.rejectInput(
+                    "Use start-end (1–65535, start ≤ end, up to 64 ports), or clear to disable.",
+                )
+            } else {
+                rangePreference.commitNormalized(raw, range)
+            }
+        }
+
         findPreference<EditTextPreference>(Key.SERVER_PORT)!!.apply {
-            setOnBindEditTextListener(EditTextPreferenceModifiers.Port)
+            bindPortText()
+            dialogMessage = "Enter a single port or a range such as 15300-15307. " +
+                "A range is saved in Port Range; a single port leaves Port Range unchanged."
+            setOnPreferenceChangeListener { _, newValue ->
+                val raw = newValue as String
+                val endpoint = TsubasaPortInput.endpoint(raw)
+                if (endpoint == null) {
+                    rejectInput("Use a port from 1 to 65535, or a valid range of up to 64 ports.")
+                } else {
+                    // Move the range to its own preference immediately so it can be
+                    // edited or cleared without a stale server-port value overriding it.
+                    endpoint.range?.let { rangePreference.text = it }
+                    commitNormalized(raw, endpoint.port.toString())
+                }
+            }
         }
         findPreference<EditTextPreference>(Key.SERVER_PASSWORD)!!.apply {
             summaryProvider = PasswordSummaryProvider
         }
         findPreference<EditTextPreference>("tsubasaPaths")!!.apply {
             setOnBindEditTextListener(EditTextPreferenceModifiers.Number)
+        }
+        findPreference<EditTextPreference>("tsubasaPortHopSeconds")!!.apply {
+            setOnBindEditTextListener { editText ->
+                editText.setSingleLine()
+                editText.inputType = EditorInfo.TYPE_CLASS_NUMBER or EditorInfo.TYPE_NUMBER_FLAG_SIGNED
+                editText.setSelection(editText.text.length)
+            }
+            setOnPreferenceChangeListener { _, newValue ->
+                val raw = newValue as String
+                commitNormalized(raw, TsubasaPortInput.hopSeconds(raw).toString())
+            }
+        }
+    }
+
+    private fun EditTextPreference.bindPortText() {
+        setOnBindEditTextListener { editText ->
+            editText.setSingleLine()
+            editText.inputType = EditorInfo.TYPE_CLASS_TEXT or EditorInfo.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            editText.filters = arrayOf(portCharacters)
+            editText.setSelection(editText.text.length)
+        }
+    }
+
+    private fun EditTextPreference.commitNormalized(raw: String, normalized: String): Boolean {
+        if (raw == normalized) return true
+        // Persist and refresh the summary ourselves; do not then let the dialog
+        // overwrite the normalized value with its original input.
+        text = normalized
+        return false
+    }
+
+    private fun EditTextPreference.rejectInput(message: String): Boolean {
+        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        return false
+    }
+
+    private companion object {
+        val portCharacters = InputFilter { source, start, end, dest, dstart, dend ->
+            if ((start until end).all { i ->
+                    val c = source[i]
+                    c in '0'..'9' || c == '-' || c == ' '
+                }) {
+                null
+            } else {
+                // Reject the entire replacement, including pastes; never strip an
+                // invalid separator and accidentally turn a range into a single port.
+                dest.subSequence(dstart, dend)
+            }
         }
     }
 }
