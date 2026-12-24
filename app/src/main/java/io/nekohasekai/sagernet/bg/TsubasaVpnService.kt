@@ -45,6 +45,7 @@ class TsubasaVpnService : VpnService() {
         private const val TAG = "TsubasaVpnService"
         private const val STOP_BUDGET_MS = 1500L
         private const val REPORT_MS = 30_000L
+        private const val LOG_INSPECT_INTERVAL_MS = 1_000L
 
         // Only extract numeric, named measurements. Never forward a raw line:
         // engine errors may contain URLs, credentials or full configurations.
@@ -111,17 +112,13 @@ class TsubasaVpnService : VpnService() {
         Process.killProcess(Process.myPid())
     }
 
-    private val protects = AtomicLong()
     private val protectErrors = AtomicLong()
-    private val maxProtectNs = AtomicLong()
-    private val engineLines = AtomicLong()
+    private val nextLogInspection = AtomicLong()
     private val sampledLines = AtomicLong()
     private val nextSample = Array(topics.size) { AtomicLong() }
 
     private fun counters(): String =
-        "protectCalls=${protects.get()} protectFailures=${protectErrors.get()} " +
-            "maxProtectUs=${maxProtectNs.get() / 1000} " +
-            "engineLines=${engineLines.get()} sampled=${sampledLines.get()}"
+"protectFailures=${protectErrors.get()} sampled=${sampledLines.get()}"
 
     private val report = object : Runnable {
         override fun run() {
@@ -269,35 +266,27 @@ class TsubasaVpnService : VpnService() {
         val text = config.toString()
         val protector = object : Protector {
             override fun protect(fd: Long): Boolean {
-                protects.incrementAndGet()
-                val t = SystemClock.elapsedRealtimeNanos()
-                var ok = false
-                try {
-                    ok = this@TsubasaVpnService.protect(fd.toInt())
-                    return ok
-                } finally {
-                    val ns = SystemClock.elapsedRealtimeNanos() - t
-                    var prev = maxProtectNs.get()
-                    while (ns > prev && !maxProtectNs.compareAndSet(prev, ns)) {
-                        prev = maxProtectNs.get()
-                    }
-                    if (!ok && protectErrors.incrementAndGet() == 1L) {
-                        Log.w(TAG, "session=$id first socket protect failure")
-                        send(peer, id, "log", "session=$id socket protect failed")
-                    }
+                val ok = this@TsubasaVpnService.protect(fd.toInt())
+                if (!ok && protectErrors.incrementAndGet() == 1L) {
+                    Log.w(TAG, "session=$id first socket protect failure")
+                    send(peer, id, "log", "session=$id socket protect failed")
                 }
+                return ok
             }
         }
         val events = object : Events {
             override fun onLog(line: String) {
                 if (stopping.get()) return
-                engineLines.incrementAndGet()
-                // Bounded work even when the native side emits a very long line.
+                // Spend the inspection budget before allocating or scanning.
+                val now = SystemClock.elapsedRealtime()
+                val due = nextLogInspection.get()
+                if (now < due ||
+                    !nextLogInspection.compareAndSet(due, now + LOG_INSPECT_INTERVAL_MS)
+                ) return
                 val s = line.take(512)
                 val index = topics.indexOfFirst { s.contains(it, ignoreCase = true) }
                 if (index < 0) return
                 val gate = nextSample[index]
-                val now = SystemClock.elapsedRealtime()
                 val prev = gate.get()
                 if (now < prev || !gate.compareAndSet(prev, now + REPORT_MS)) return
                 val fields = metric.findAll(s).take(6).joinToString(" ") {

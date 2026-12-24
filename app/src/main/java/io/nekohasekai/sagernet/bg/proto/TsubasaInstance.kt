@@ -128,7 +128,9 @@ object TsubasaInstance {
             try {
                 bound = req.ctx.bindService(
                     Intent(req.ctx, Host::class.java).setAction(Host.CONTROL),
-                    this, Context.BIND_AUTO_CREATE
+                    this,
+                    // The remote process carries the FGS client's data plane.
+                    Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT
                 )
                 if (bound) main.postDelayed(bindTimeout, 10_000)
                 else finish("engine host bind rejected")
