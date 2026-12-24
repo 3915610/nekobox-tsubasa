@@ -22,6 +22,8 @@ class TsubasaSettingsActivity : ProfileSettingsActivity<TsubasaBean>() {
         DataStore.profileCacheStore.putBoolean("tsubasaObfs", obfs)
         DataStore.profileCacheStore.putString("tsubasaPaths", (paths ?: 4).coerceIn(1, 16).toString())
         DataStore.profileCacheStore.putString("tsubasaExtra", extra)
+        DataStore.profileCacheStore.putString("tsubasaPortRange", portRange.orEmpty())
+        DataStore.profileCacheStore.putString("tsubasaPortHopSeconds", (portHopSeconds ?: 0).toString())
     }
 
     override fun TsubasaBean.serialize() {
@@ -34,6 +36,10 @@ class TsubasaSettingsActivity : ProfileSettingsActivity<TsubasaBean>() {
         paths = DataStore.profileCacheStore.getString("tsubasaPaths")
             ?.trim()?.toIntOrNull()?.coerceIn(1, 16) ?: 4
         extra = DataStore.profileCacheStore.getString("tsubasaExtra", "") ?: ""
+        portRange = DataStore.profileCacheStore.getString("tsubasaPortRange").orEmpty().trim()
+        val seconds = DataStore.profileCacheStore.getString("tsubasaPortHopSeconds")
+            ?.trim()?.toIntOrNull() ?: 0
+        portHopSeconds = if (seconds <= 0) 0 else seconds.coerceAtLeast(5)
     }
 
     override fun PreferenceFragmentCompat.createPreferences(

@@ -16,6 +16,8 @@ public class TsubasaBean extends AbstractBean {
     public Integer paths;
     /** JSON object with remaining engine fields from the import link. */
     public String extra;
+    public String portRange;
+    public Integer portHopSeconds;
 
     @Override
     public void initializeDefaultValues() {
@@ -26,17 +28,21 @@ public class TsubasaBean extends AbstractBean {
         if (obfs == null) obfs = false;
         if (paths == null || paths < 1) paths = 4;
         if (extra == null) extra = "";
+        if (portRange == null) portRange = "";
+        if (portHopSeconds == null) portHopSeconds = 0;
     }
 
     @Override
     public void serialize(ByteBufferOutput output) {
-        output.writeInt(0);
+        output.writeInt(1);
         super.serialize(output);
         output.writeString(password);
         output.writeBoolean(fec);
         output.writeBoolean(obfs);
         output.writeInt(paths);
         output.writeString(extra);
+        output.writeString(portRange == null ? "" : portRange);
+        output.writeInt(portHopSeconds == null ? 0 : portHopSeconds);
     }
 
     @Override
@@ -48,6 +54,8 @@ public class TsubasaBean extends AbstractBean {
         obfs = input.readBoolean();
         paths = input.readInt();
         extra = input.readString();
+        portRange = version >= 1 ? input.readString() : "";
+        portHopSeconds = version >= 1 ? input.readInt() : 0;
     }
 
     @Override

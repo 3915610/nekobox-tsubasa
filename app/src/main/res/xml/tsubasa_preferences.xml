@@ -31,5 +31,13 @@
             app:key="tsubasaPaths"
             app:title="Paths (1-16)"
             app:useSimpleSummaryProvider="true" />
+        <EditTextPreference
+            app:key="tsubasaPortRange"
+            app:title="Port Range (e.g. 15300-15307, empty=off)"
+            app:useSimpleSummaryProvider="true" />
+        <EditTextPreference
+            app:key="tsubasaPortHopSeconds"
+            app:title="Port Hop Seconds (0=off)"
+            app:useSimpleSummaryProvider="true" />
     </PreferenceCategory>
 </PreferenceScreen>

@@ -25,6 +25,36 @@ fun parseTsubasa(link: String): TsubasaBean {
     return tsubasaBeanFromJson(JSONObject(String(decoded, Charsets.UTF_8)))
 }
 
+private fun JSONObject.extraObject(): JSONObject = when (val value = opt("extra")) {
+    is JSONObject -> JSONObject(value.toString())
+    is String -> if (value.isBlank()) JSONObject() else JSONObject(value)
+    else -> JSONObject()
+}
+
+private fun TsubasaBean.readPortHop(json: JSONObject, legacy: JSONObject) {
+    portRange = if (json.has("portRange")) json.optString("portRange", "")
+        else legacy.optString("portRange", "")
+    portHopSeconds = if (json.has("portHopSeconds")) json.optInt("portHopSeconds", 0)
+        else legacy.optInt("portHopSeconds", 0)
+    legacy.remove("portRange")
+    legacy.remove("portHopSeconds")
+}
+
+private fun TsubasaBean.writePortHop(json: JSONObject) {
+    json.put("portRange", portRange ?: "")
+    json.put("portHopSeconds", portHopSeconds ?: 0)
+}
+
+private fun TsubasaBean.cleanExtra(): String {
+    val raw = extra.orEmpty()
+    if (raw.isBlank()) return raw
+    val obj = JSONObject(raw)
+    if (!obj.has("portRange") && !obj.has("portHopSeconds")) return raw
+    obj.remove("portRange")
+    obj.remove("portHopSeconds")
+    return obj.toString()
+}
+
 fun tsubasaBeanFromJson(json: JSONObject): TsubasaBean {
     val bean = TsubasaBean()
     bean.name = json.optString("name", "")
@@ -40,8 +70,10 @@ fun tsubasaBeanFromJson(json: JSONObject): TsubasaBean {
     bean.obfs = json.optBoolean("obfs", false)
     bean.paths = json.optInt("paths", 4).coerceIn(1, 16)
     // keep every other engine field verbatim for connect time
-    val extra = JSONObject()
-    val skip = setOf("v", "name", "servers", "password", "fec", "obfs", "paths")
+    val extra = json.extraObject()
+    bean.readPortHop(json, extra)
+    val skip = setOf("v", "name", "servers", "password", "fec", "obfs", "paths",
+        "extra", "portRange", "portHopSeconds")
     for (k in json.keys()) if (k !in skip) extra.put(k, json.get(k))
     // extra servers beyond the first ride along too
     if (servers != null && servers.length() > 1) {
@@ -64,6 +96,7 @@ fun TsubasaBean.engineConfigJson(resolvedServers: List<String>): String {
     json.put("fec", fec ?: true)
     json.put("obfs", obfs ?: false)
     json.put("paths", paths ?: 4)
+    writePortHop(json)
     if (!json.has("fecGen")) json.put("fecGen", 16)
     if (!json.has("fecMin")) json.put("fecMin", 0)
     if (!json.has("fecTarget")) json.put("fecTarget", 0.001)
@@ -104,6 +137,7 @@ fun TsubasaBean.toUri(): String {
     json.put("fec", fec ?: true)
     json.put("obfs", obfs ?: false)
     json.put("paths", paths ?: 4)
+    writePortHop(json)
     val b64 = Base64.encodeToString(
         json.toString().toByteArray(Charsets.UTF_8),
         Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP
@@ -120,7 +154,8 @@ fun TsubasaBean.toConfigBean(): ConfigBean {
     json.put("fec", fec ?: true)
     json.put("obfs", obfs ?: false)
     json.put("paths", paths ?: 4)
-    json.put("extra", extra ?: "")
+    writePortHop(json)
+    json.put("extra", cleanExtra())
     return ConfigBean().apply {
         initializeDefaultValues()
         type = 2
@@ -139,7 +174,10 @@ fun tsubasaBeanFromConfigBean(cb: ConfigBean): TsubasaBean {
         fec = json.optBoolean("fec", true)
         obfs = json.optBoolean("obfs", false)
         paths = json.optInt("paths", 4)
-        extra = json.optString("extra", "")
+        val legacy = json.extraObject()
+        val needsCleanup = legacy.has("portRange") || legacy.has("portHopSeconds")
+        readPortHop(json, legacy)
+        extra = if (needsCleanup) legacy.toString() else json.optString("extra", "")
         initializeDefaultValues()
     }
 }
