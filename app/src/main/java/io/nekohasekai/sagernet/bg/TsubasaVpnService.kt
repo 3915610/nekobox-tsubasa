@@ -45,18 +45,24 @@ class TsubasaVpnService : VpnService() {
         private const val TAG = "TsubasaVpnService"
         private const val STOP_BUDGET_MS = 1500L
         private const val REPORT_MS = 30_000L
-        private const val LOG_INSPECT_INTERVAL_MS = 1_000L
-
-        // Only extract numeric, named measurements. Never forward a raw line:
-        // engine errors may contain URLs, credentials or full configurations.
-        private val metric = Regex(
-            """\b(rtt_ms|rtt|loss_pct|loss|pmtu|mtu|retransmits|recovered|reordered|drops|rx_bps|tx_bps)\s*[:=]\s*(\d{1,16}(?:\.\d{1,8})?)(ms|us|%)?(?![\w.:])""",
-            RegexOption.IGNORE_CASE
-        )
+        // Only the fixed label (never a match or an engine-supplied value)
+        // leaves this callback. Keep independent budgets for lifecycle events.
         private val topics = arrayOf(
-            "unreachable", "timeout", "failed", "error", "pmtu", "calibrat",
-            "reorder", "harq", "fec", "loss", "rtt", "path"
+            "error" to arrayOf("error", "fail", "fatal", "denied", "unreachable", "timeout"),
+            "disconnect" to arrayOf("disconnect", "closed", "lost connection"),
+            "handshake" to arrayOf("handshake", "handshaking"),
+            "tunnel" to arrayOf("tunnel", "established", "connected"),
+            "transport" to arrayOf("pmtu", "calibrat", "reorder", "harq", "fec", "loss", "rtt", "path")
         )
+        private const val OTHER_TOPIC = "activity"
+
+        private fun topicIndex(line: String): Int {
+            val prefix = line.take(512)
+            for ((index, topic) in topics.withIndex()) {
+                if (topic.second.any { prefix.contains(it, ignoreCase = true) }) return index
+            }
+            return topics.size
+        }
 
         private val numberKeys = arrayOf(
             "fecGen", "fecMin", "fecTarget", "paths", "wireMtu", "tunMtu",
@@ -113,9 +119,8 @@ class TsubasaVpnService : VpnService() {
     }
 
     private val protectErrors = AtomicLong()
-    private val nextLogInspection = AtomicLong()
     private val sampledLines = AtomicLong()
-    private val nextSample = Array(topics.size) { AtomicLong() }
+    private val nextSample = Array(topics.size + 1) { AtomicLong() }
 
     private fun counters(): String =
 "protectFailures=${protectErrors.get()} sampled=${sampledLines.get()}"
@@ -277,23 +282,16 @@ class TsubasaVpnService : VpnService() {
         val events = object : Events {
             override fun onLog(line: String) {
                 if (stopping.get()) return
-                // Spend the inspection budget before allocating or scanning.
+                val index = topicIndex(line)
                 val now = SystemClock.elapsedRealtime()
-                val due = nextLogInspection.get()
-                if (now < due ||
-                    !nextLogInspection.compareAndSet(due, now + LOG_INSPECT_INTERVAL_MS)
-                ) return
-                val s = line.take(512)
-                val index = topics.indexOfFirst { s.contains(it, ignoreCase = true) }
-                if (index < 0) return
                 val gate = nextSample[index]
                 val prev = gate.get()
                 if (now < prev || !gate.compareAndSet(prev, now + REPORT_MS)) return
-                val fields = metric.findAll(s).take(6).joinToString(" ") {
-                    "${it.groupValues[1]}=${it.groupValues[2]}${it.groupValues[3]}"
-                }
+                val topic = topics.getOrNull(index)?.first ?: OTHER_TOPIC
+                val summary = "engine topic=$topic"
                 sampledLines.incrementAndGet()
-                Log.i(TAG, "engine session=$id topic=${topics[index]} $fields")
+                Log.i(TAG, "session=$id $summary")
+                send(peer, id, "log", summary)
             }
 
             override fun onState(state: String) {

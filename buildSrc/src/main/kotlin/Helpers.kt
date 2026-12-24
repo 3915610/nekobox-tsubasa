@@ -157,7 +157,7 @@ fun Project.setupAppCommon() {
 fun Project.setupApp() {
     val pkgName = requireMetadata().getProperty("PACKAGE_NAME")
     val verName = requireMetadata().getProperty("VERSION_NAME")
-    val verCode = (requireMetadata().getProperty("VERSION_CODE").toInt()) * 5 + 8 // tsubasa.8: 47 * 5 + 8 = 243
+    val verCode = (requireMetadata().getProperty("VERSION_CODE").toInt()) * 5 + 9 // tsubasa.9: 47 * 5 + 9 = 244
     android.apply {
         defaultConfig {
             applicationId = pkgName

@@ -104,14 +104,27 @@ object TsubasaInstance {
                 val value = msg.data.getString(Host.VALUE).orEmpty()
                 when (msg.data.getString(Host.KIND)) {
                     "state" -> {
-                        Logs.i("[tsubasa] session=$id state=$value")
+                        // State is also engine-supplied. Keep the callback intact,
+                        // but don't persist arbitrary suffixes, endpoints or secrets.
+                        val label = when (value.lowercase()) {
+                            "starting", "connecting", "connected", "reconnecting",
+                            "running", "ready", "stopping", "stopped", "disconnected",
+                            "idle", "failed", "error" -> value.lowercase()
+                            else -> "changed"
+                        }
+                        Logs.i("[tsubasa] session=$id state=$label")
                         req.onState(value)
                     }
-                    "log" -> Logs.w("[tsubasa] $value")
+                    "log" -> {
+                        val message = "[tsubasa] session=$id $value"
+                        if (value == "engine topic=error" || !value.startsWith("engine topic=")) {
+                            Logs.w(message)
+                        } else Logs.i(message)
+                    }
                     "error" -> {
                         // Diagnostic only. Not an acknowledgement of teardown.
                         failure = value
-                        Logs.w("[tsubasa] session=$id error=$value")
+                        Logs.e("[tsubasa] session=$id error=$value")
                     }
                     "busy" -> {
                         // The host explicitly rejected START: this request
@@ -203,6 +216,7 @@ object TsubasaInstance {
                 remote?.send(Message.obtain(null, Host.STOP).apply {
                     data = Bundle().apply { putString(Host.SID, id) }
                 })
+                Logs.i("[tsubasa] STOP session=$id")
             } catch (e: RemoteException) {
                 Logs.w("[tsubasa] STOP session=$id: ${e.javaClass.simpleName}")
                 if (binder?.isBinderAlive == false) dead()

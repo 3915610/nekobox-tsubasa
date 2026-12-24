@@ -87,7 +87,8 @@ class SagerNet : Application(),
                 cacheDir.absolutePath + "/",
                 filesDir.absolutePath + "/",
                 externalAssets.absolutePath + "/",
-                DataStore.logBufSize,
+                // Also handle an explicitly stored legacy zero, not just an absent key.
+                DataStore.logBufSize.takeIf { it > 0 } ?: DataStore.DEFAULT_LOG_BUF_SIZE_KB,
                 DataStore.logLevel > 0,
                 nativeInterface, nativeInterface, LocalResolverImpl
             )
