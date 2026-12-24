@@ -1,0 +1,14 @@
+name: release-upload-250
+on:
+  push:
+    paths: ['.github/workflows/release-upload-250.yml']
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: gh release upload v1.4.2-tsubasa.15 NekoBox-tsubasa-arm64-1.4.2-tsubasa.15.apk --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
