@@ -26,6 +26,8 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.Semaphore
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 internal class TsubasaMixedProxy(
@@ -35,7 +37,12 @@ internal class TsubasaMixedProxy(
 ) : Closeable {
     private companion object {
         const val SETUP_MS = 30_000L
-        const val IDLE_MS = 600_000L
+        const val SETUP_READ_MS = 10_000
+        const val CONNECT_MS = 8_000L
+        const val FALLBACK_MS = 3_000L
+        const val HALF_IDLE_MS = 300_000L
+        const val MAX_FLOWS = 96
+        const val LOG_INTERVAL_MS = 5_000L
         const val HEAD_LIMIT = 32_768
         val token = Regex("[!#$%&'*+.^_`|~0-9A-Za-z-]+")
         val decimal = Regex("[0-9]+")
@@ -81,22 +88,41 @@ internal class TsubasaMixedProxy(
         fun socksReply(s: Socket, code: Int, bound: Socket? = null) {
             val addr = bound?.localAddress?.address ?: ByteArray(4)
             val p = bound?.localPort ?: 0
-            val out = s.getOutputStream()
-            out.write(byteArrayOf(5, code.toByte(), 0, if (addr.size == 16) 4 else 1))
-            out.write(addr)
-            out.write(p ushr 8)
-            out.write(p and 255)
+            val reply = byteArrayOf(5, code.toByte(), 0, if (addr.size == 16) 4 else 1) +
+                addr + byteArrayOf((p ushr 8).toByte(), p.toByte())
+            s.getOutputStream().write(reply)
         }
     }
 
     private val lock = Any()
-    private val permits = Semaphore(64)
-    private val workers = Executors.newCachedThreadPool { r -> Thread(r, "tu-mixed-io") }
+    private val permits = Semaphore(MAX_FLOWS)
+    private val workers = ThreadPoolExecutor(
+        0, 2 * MAX_FLOWS, 60L, TimeUnit.SECONDS, SynchronousQueue<Runnable>(),
+        java.util.concurrent.ThreadFactory { r -> Thread(r, "tu-mixed-io") }
+    )
     private val timer = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "tu-mixed-clock") }
     private val flows = HashSet<Flow>()
     private var listener: ServerSocket? = null
     @Volatile private var stopped = false
-    private var network: Network? = null
+    private var sequence = 0L // accept thread only
+    private val logTimes = HashMap<String, Long>()
+    private val suppressed = HashMap<String, Long>()
+
+    // Keys are internal constants, never derived from a request.
+    private fun event(key: String, detail: String) {
+        synchronized(logTimes) {
+            val t = now()
+            val last = logTimes[key]
+            if (last != null && t - last < LOG_INTERVAL_MS) {
+                suppressed[key] = (suppressed[key] ?: 0L) + 1L
+                return
+            }
+            logTimes[key] = t
+            Logs.i("[tsubasa] mixed $key $detail suppressed=${suppressed.remove(key) ?: 0L}")
+        }
+    }
+
+    private enum class Phase { SETUP, OPEN, HALF }
 
     fun start() {
         Thread({ acceptLoop() }, "tu-mixed-accept").start()
@@ -109,7 +135,7 @@ internal class TsubasaMixedProxy(
                 ServerSocket().also {
                     listener = it
                     it.reuseAddress = true
-                    it.bind(InetSocketAddress(bind, port), 64)
+                    it.bind(InetSocketAddress(bind, port), MAX_FLOWS)
                     timer.scheduleWithFixedDelay({
                         val snapshot = synchronized(lock) { flows.toList() }
                         for (f in snapshot) f.expire()
@@ -119,11 +145,14 @@ internal class TsubasaMixedProxy(
             Logs.i("[tsubasa] mixed listening on $bind:$port")
             while (!stopped) {
                 val client = server.accept()
+                val id = ++sequence
                 if (!permits.tryAcquire()) {
                     client.quietClose()
+                    event("permit-reject", "id=$id limit=$MAX_FLOWS")
                     continue
                 }
-                val f = Flow(client)
+                val f = Flow(client, id)
+                event("accept", "id=$id active=${MAX_FLOWS - permits.availablePermits()}")
                 synchronized(lock) {
                     if (stopped) {
                         client.quietClose()
@@ -136,8 +165,8 @@ internal class TsubasaMixedProxy(
                     workers.execute {
                         try {
                             f.serve()
-                        } catch (_: Exception) {
-                            // Invalid request, reset, session teardown or timeout.
+                        } catch (e: Exception) {
+                            f.failure("serve", e)
                         } finally {
                             f.close()
                             synchronized(lock) { flows.remove(f) }
@@ -146,8 +175,9 @@ internal class TsubasaMixedProxy(
                     }
                 } catch (e: RejectedExecutionException) {
                     f.close()
+                    synchronized(lock) { flows.remove(f) }
                     permits.release()
-                    throw e
+                    if (!stopped) event("worker-reject", "id=$id")
                 }
             }
         } catch (e: Exception) {
@@ -170,24 +200,61 @@ internal class TsubasaMixedProxy(
         }
     }
 
-    // Separate monitor: no DNS or ConnectivityManager IPC under the listener lock.
-    @Synchronized private fun vpn(): Network {
+    // Snapshot per dial. DNS and every candidate socket use the same VPN.
+    // No ownerUid check: untested on device, fail-closed would kill all dials.
+    private fun vpn(): Network {
         val n = cm.activeNetwork ?: throw NoRouteToHostException("No active network")
-        if (stopped || (network != null && network != n) ||
+        if (stopped ||
             cm.getNetworkCapabilities(n)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true
         ) throw NoRouteToHostException("Session VPN unavailable")
-        network = n
         return n
     }
 
-    private inner class Flow(private val client: Socket) : Closeable {
+    private inner class Flow(private val client: Socket, private val id: Long) : Closeable {
         private var peer: Socket? = null
         @Volatile private var closed = false
-        @Volatile private var streaming = false
-        @Volatile private var activity = now()
+        private val deadline = now() + SETUP_MS
+        @Volatile private var phase = Phase.SETUP
+        @Volatile private var progress = 0L
 
-        fun expire() {
-            if (now() - activity >= (if (streaming) IDLE_MS else SETUP_MS)) close()
+        fun failure(stage: String, e: Exception) {
+            if (!closed && !stopped)
+                event(stage, "id=$id phase=$phase cause=${e.javaClass.simpleName}")
+        }
+
+        @Synchronized fun expire() {
+            if (closed) return
+            val due = when (phase) {
+                Phase.SETUP -> now() >= deadline
+                Phase.OPEN -> false
+                Phase.HALF -> now() - progress >= HALF_IDLE_MS
+            }
+            if (due) {
+                close()
+                event("expire", "id=$id phase=$phase")
+            }
+        }
+
+        @Synchronized private fun openRelay() {
+            if (closed || now() >= deadline) throw SocketTimeoutException("Setup expired")
+            client.soTimeout = 0
+            phase = Phase.OPEN
+        }
+
+        @Synchronized private fun halfClosed() {
+            if (!closed && phase == Phase.OPEN) {
+                progress = now()
+                phase = Phase.HALF
+            }
+        }
+
+        private fun madeProgress() {
+            if (phase == Phase.HALF) progress = now()
+        }
+
+        private fun configure(s: Socket) {
+            s.keepAlive = true
+            s.tcpNoDelay = true
         }
 
         @Synchronized override fun close() {
@@ -212,7 +279,7 @@ internal class TsubasaMixedProxy(
                 n.getAllByName(checkNotNull(host))
             }
             var last: IOException = UnknownHostException()
-            for (a in addresses) {
+            for ((index, a) in addresses.withIndex()) {
                 if (closed || stopped) throw IOException("Session closed")
                 if (a.isAnyLocalAddress || a.isLoopbackAddress || a.isMulticastAddress ||
                     a.isLinkLocalAddress || NetworkInterface.getByInetAddress(a) != null
@@ -222,11 +289,17 @@ internal class TsubasaMixedProxy(
                 }
                 val s = outbound()
                 try {
+                    configure(s)
                     n.bindSocket(s)
-                    s.connect(InetSocketAddress(a, port), 8000)
+                    val remaining = deadline - now()
+                    if (remaining <= 0) throw SocketTimeoutException("Setup expired")
+                    val cap = if (index < addresses.lastIndex) FALLBACK_MS else CONNECT_MS
+                    s.connect(InetSocketAddress(a, port), minOf(remaining, cap).toInt())
                     return s
                 } catch (e: IOException) {
                     s.quietClose()
+                    if (!closed && !stopped) event("dial-attempt",
+                        "id=$id candidate=${index + 1}/${addresses.size} cause=${e.javaClass.simpleName}")
                     last = e
                 }
             }
@@ -234,6 +307,8 @@ internal class TsubasaMixedProxy(
         }
 
         fun serve() {
+            configure(client)
+            client.soTimeout = SETUP_READ_MS
             val input = DataInputStream(client.getInputStream().buffered())
             val first = input.readUnsignedByte()
             if (first == 5) socks(input) else http(input, first)
@@ -285,6 +360,7 @@ internal class TsubasaMixedProxy(
             val s = try {
                 dial(host, literal, p)
             } catch (e: Exception) {
+                failure("dial", e)
                 socksReply(client, when (e) {
                     is UnknownHostException -> 4
                     is NoRouteToHostException -> 3
@@ -307,47 +383,56 @@ internal class TsubasaMixedProxy(
                     if (left > 0) throw EOFException()
                     return
                 }
-                activity = now()
+                madeProgress()
                 out.write(buf, 0, count)
-                activity = now()
+                madeProgress()
                 if (left > 0) left -= count
             }
         }
 
         private fun relay(s: Socket, singleHttp: Boolean, upload: () -> Unit) {
-            activity = now()
-            streaming = true
+            openRelay()
             val down = workers.submit {
                 try {
                     copy(DataInputStream(s.getInputStream()), client.getOutputStream())
                     client.shutdownOutput()
                     // A complete HTTP response (including an early rejection) ends
                     // this non-persistent exchange; don't wait for more body bytes.
-                    if (singleHttp) close()
-                } catch (_: Exception) {
+                    if (singleHttp) close() else halfClosed()
+                } catch (e: Exception) {
+                    failure("download", e)
                     close()
                 }
             }
             try {
                 upload()
                 s.shutdownOutput()
-            } catch (_: Exception) {
+                halfClosed()
+            } catch (e: Exception) {
+                failure("upload", e)
                 close()
             } finally {
-                down.get()
+                try {
+                    down.get()
+                } catch (e: InterruptedException) {
+                    close()
+                    Thread.currentThread().interrupt()
+                }
             }
         }
 
         private fun http(input: DataInputStream, first: Int) {
             val req = try {
                 parse(input, first)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                failure("http-setup", e)
                 httpError(client, "400 Bad Request")
                 return
             }
             val s = try {
                 dial(req.host, null, req.port)
             } catch (e: Exception) {
+                failure("dial", e)
                 httpError(client, if (e is SocketTimeoutException) "504 Gateway Timeout" else "502 Bad Gateway")
                 return
             }
