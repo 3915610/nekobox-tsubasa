@@ -1,101 +1,66 @@
-# NekoBox for Android
+# NekoBox + Tsubasa
 
-[![API](https://img.shields.io/badge/API-21%2B-brightgreen.svg?style=flat)](https://android-arsenal.com/api?level=21)
-[![Releases](https://img.shields.io/github/v/release/MatsuriDayo/NekoBoxForAndroid)](https://github.com/MatsuriDayo/NekoBoxForAndroid/releases)
-[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-orange.svg)](https://www.gnu.org/licenses/gpl-3.0)
+支持 Tsubasa 协议的 NekoBox（Android）。除原有 sing-box 协议节点（SOCKS、HTTP(S)、Shadowsocks、VMess、Trojan、VLESS、TUIC、Hysteria 1/2、WireGuard 等）外，可直接导入、连接 Tsubasa 节点，与其他节点同列管理。
 
-sing-box / universal proxy toolchain for Android.
+## 下载
 
-一款使用 sing-box 的 Android 通用代理软件.
+到 [Releases](https://github.com/3915610/nekobox-tsubasa/releases) 下载 APK（arm64-v8a）。
 
-## 下载 / Downloads
+**签名说明**：本项目自签名，与官方版签名不同，无法覆盖安装官方版。先在官方版导出备份，卸载官方版，安装本版后导入备份恢复。本项目各版本签名一致，可直接覆盖升级。
 
-[![GitHub All Releases](https://img.shields.io/github/downloads/Matsuridayo/NekoBoxForAndroid/total?label=downloads-total&logo=github&style=flat-square)](https://github.com/Matsuridayo/NekoBoxForAndroid/releases)
+## Tsubasa 节点用法
 
-[GitHub Releases 下载](https://github.com/Matsuridayo/NekoBoxForAndroid/releases)
+粘贴导入官方导入链接：
 
-**Google Play 版本自 2024 年 5 月起已被第三方控制，为非开源版本，请不要下载。**
+```
+tsubasa://import/v1/<base64url 编码的 JSON>
+```
 
-**The Google Play version has been controlled by a third party since May 2024 and is a non-open
-source version. Please do not download it.**
+JSON 字段示例（占位符）：
 
-## 更新日志 & Telegram 发布频道 / Changelog & Telegram Channel
+```json
+{
+  "v": 1,
+  "name": "节点名称",
+  "servers": ["example.com:15300"],
+  "password": "your-password",
+  "fec": true,
+  "obfs": false,
+  "paths": 4
+}
+```
 
-https://t.me/Matsuridayo
+也可手动新建 Tsubasa 节点，填服务器、端口、密码及 FEC / Obfs / Paths（1–16）。
 
-## 项目主页 & 文档 / Homepage & Documents
+## 功能
 
-https://matsuridayo.github.io
+- Tsubasa 全流量 VPN 隧道（独立引擎进程）
+- 通知栏速率与累计流量、节点列表流量统计
+- 底部延迟测试（已连接状态）
+- 本地混合代理 `127.0.0.1:2080`（SOCKS5 / HTTP，流量经 Tsubasa 隧道）
+- 分应用代理
+- geosite / geoip 规则集随包内置，首次启动自动补齐
 
-## 支持的代理协议 / Supported Proxy Protocols
+## 已知限制
 
-* SOCKS (4/4a/5)
-* HTTP(S)
-* SSH
-* Shadowsocks
-* VMess
-* Trojan
-* VLESS
-* AnyTLS
-* ShadowTLS
-* TUIC
-* Hysteria 1/2
-* WireGuard
-* Trojan-Go (trojan-go-plugin)
-* NaïveProxy (naive-plugin)
-* Mieru (mieru-plugin)
+Tsubasa 节点全流量走隧道，不进 sing-box 出站链：
 
-请到[这里](https://matsuridayo.github.io/nb4a-plugin/)下载插件以获得完整的代理支持.
+- 不支持链式代理、选择器与 sing-box 路由分流
+- 无直连速率显示
+- 不支持 TCP ping；分组 URL 测试对 Tsubasa 节点报错，用底部延迟测试
+- 本地 2080 代理不支持 UDP ASSOCIATE
+- Clash API 流量页不含 Tsubasa 流量
 
-Please visit [here](https://matsuridayo.github.io/nb4a-plugin/) to download plugins for full proxy
-supports.
+## 构建
 
-## 支持的订阅格式 / Supported Subscription Format
+GitHub Actions：push 到 `main` 或手动触发 `build` workflow，产物 arm64 release APK（artifact `nekobox-arm64`，未签名）。
 
-* 一些广泛使用的格式 (如 Shadowsocks, ClashMeta 和 v2rayN)
-* sing-box 出站
+本地（JDK 17 + Android SDK）：`./gradlew :app:assembleOssRelease`。构建前需用 `tools/fixelf.py` 修复 `app/libs/tsubasa-engine.aar` 内引擎 `.so` 的 ELF 哈希，workflow 已自动执行。
 
-仅支持解析出站，即节点。分流规则等信息会被忽略。
+## 许可证
 
-* Some widely used formats (like Shadowsocks, ClashMeta and v2rayN)
-* sing-box outbound
+GPL-3.0；Tsubasa 引擎为 PolyForm Noncommercial，商用需原作者授权。
 
-Only resolving outbound, i.e. nodes, is supported. Information such as diversion rules are ignored.
+## 反馈
 
-## 捐助 / Donate
-
-<details>
-
-如果这个项目对您有帮助, 可以通过捐赠的方式帮助我们维持这个项目.
-
-捐赠满等额 50 USD 可以在「[捐赠榜](https://mtrdnt.pages.dev/donation_list)」显示头像, 如果您未被添加到这里,
-欢迎联系我们补充.
-
-Donations of 50 USD or more can display your avatar on
-the [Donation List](https://mtrdnt.pages.dev/donation_list). If you are not added here, please
-contact us to add it.
-
-USDT TRC20
-
-`TRhnA7SXE5Sap5gSG3ijxRmdYFiD4KRhPs`
-
-XMR
-
-`49bwESYQjoRL3xmvTcjZKHEKaiGywjLYVQJMUv79bXonGiyDCs8AzE3KiGW2ytTybBCpWJUvov8SjZZEGg66a4e59GXa6k5`
-
-</details>
-
-## Credits
-
-Core:
-
-- [SagerNet/sing-box](https://github.com/SagerNet/sing-box)
-
-Android GUI:
-
-- [shadowsocks/shadowsocks-android](https://github.com/shadowsocks/shadowsocks-android)
-- [SagerNet/SagerNet](https://github.com/SagerNet/SagerNet)
-
-Web Dashboard:
-
-- [Yacd-meta](https://github.com/MetaCubeX/Yacd-meta)
+提 [Issue](https://github.com/3915610/nekobox-tsubasa/issues)。
