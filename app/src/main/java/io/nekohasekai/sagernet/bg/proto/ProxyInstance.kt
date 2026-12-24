@@ -2,11 +2,12 @@ package io.nekohasekai.sagernet.bg.proto
 
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.net.TrafficStats
-import android.os.Process
 import android.os.SystemClock
 import io.nekohasekai.sagernet.aidl.SpeedDisplayData
+import io.nekohasekai.sagernet.aidl.TrafficData
 import io.nekohasekai.sagernet.database.DataStore
+import io.nekohasekai.sagernet.database.ProfileManager
+import io.nekohasekai.sagernet.database.SagerDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -61,6 +62,49 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
     @Volatile private var engineState = "connecting"
     private var speedJob: kotlinx.coroutines.Job? = null
     private var mixed: TsubasaMixedProxy? = null
+    private var trafficSession: TsubasaTrafficSession? = null
+    private var trafficCommit: kotlinx.coroutines.Job? = null
+
+    // Caller holds this instance's lock. Never hold it across a DB or binder call.
+    private fun finishTsubasaTraffic() {
+        speedJob?.cancel()
+        speedJob = null
+        val session = trafficSession ?: return
+        trafficSession = null
+        val delta = session.sample().delta ?: return
+        val data = service?.data ?: return
+        val previous = trafficCommit
+        trafficCommit = CoroutineScope(Dispatchers.IO).launch {
+            previous?.join()
+            try {
+                if (!DataStore.profileTrafficStatistics) return@launch
+                val ent = SagerDatabase.proxyDao.getById(delta.id) ?: return@launch
+                ent.tx += delta.tx
+                ent.rx += delta.rx
+                ProfileManager.updateProfile(ent)
+                profile.tx = ent.tx
+                profile.rx = ent.rx
+                val end = TrafficData(id = ent.id, tx = ent.tx, rx = ent.rx)
+                data.binder.broadcast { b ->
+                    if (DataStore.profileTrafficStatistics) b.cbTrafficUpdate(end)
+                }
+            } catch (e: Exception) {
+                Logs.w("[tsubasa] final traffic update failed for ${delta.id}: $e")
+            }
+        }
+    }
+
+    // Called after close() seals the last session, before allowing service restart.
+    internal suspend fun awaitTsubasaTraffic() {
+        val last = synchronized(this) { trafficCommit }
+        last?.join()
+    }
+
+    private fun sampleTsubasa(session: TsubasaTrafficSession): TsubasaTrafficSession.Sample? =
+        synchronized(this) {
+            if (trafficSession !== session || engineState != "connected") null
+            else session.sample()
+        }
 
     @Synchronized
     internal fun postTsubasaNotificationSpeed(job: kotlinx.coroutines.Job, speed: SpeedDisplayData) {
@@ -121,10 +165,9 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
         if (engineState == "stopped" || data.proxy !== this) return
         engineState = value
         if (value != "connected") {
+            finishTsubasaTraffic()
             mixed?.close()
             mixed = null
-            speedJob?.cancel()
-            speedJob = null
             if (value == "connecting" && data.state == BaseService.State.Connected)
                 data.changeState(BaseService.State.Connecting)
             return
@@ -143,31 +186,24 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
                 Logs.w("[tsubasa] mixed unavailable: $e")
             }
         }
-        if (data.state != BaseService.State.Connecting) return
+        if (data.state != BaseService.State.Connecting || trafficSession != null) return
+        val session = TsubasaTrafficSession(profile.id)
+        trafficSession = session
+        val previous = trafficCommit
         data.changeState(BaseService.State.Connected)
         val interval = DataStore.speedInterval.toLong().let { if (it <= 0L) 1000L else it }
         speedJob = CoroutineScope(Dispatchers.IO).launch {
-            val uid = Process.myUid()
-            var tx = TrafficStats.getUidTxBytes(uid)
-            var rx = TrafficStats.getUidRxBytes(uid)
-            var time = SystemClock.elapsedRealtime()
-            var totalTx = 0L
-            var totalRx = 0L
+            // Baseline already exists, even if the last connection is still committing.
+            previous?.join()
+            val baseTx = profile.tx
+            val baseRx = profile.rx
             while (true) {
                 delay(interval)
-                val nextTx = TrafficStats.getUidTxBytes(uid)
-                val nextRx = TrafficStats.getUidRxBytes(uid)
-                val now = SystemClock.elapsedRealtime()
-                val ms = (now - time).coerceAtLeast(1L)
-                val dt = if (tx >= 0) (nextTx - tx).coerceAtLeast(0L) else 0L
-                val dr = if (rx >= 0) (nextRx - rx).coerceAtLeast(0L) else 0L
-                totalTx += dt
-                totalRx += dr
-                tx = nextTx
-                rx = nextRx
-                time = now
-                broadcastTsubasaSpeed(SpeedDisplayData(dt * 1000 / ms, dr * 1000 / ms,
-                    0L, 0L, totalTx, totalRx))
+                val sample = sampleTsubasa(session) ?: return@launch
+                val traffic = sample.delta?.let {
+                    TrafficData(id = it.id, tx = baseTx + it.tx, rx = baseRx + it.rx)
+                }
+                broadcastTsubasaSpeed(sample.speed, traffic)
             }
         }
     }
@@ -177,6 +213,9 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
         if (isTsubasa) {
             val bean = profile.requireBean() as io.nekohasekai.sagernet.fmt.tsubasa.TsubasaBean
             TsubasaInstance.launch(bean, ::engineEvent) { reason ->
+                synchronized(this) {
+                    if (service?.data?.proxy === this) engineEvent("stopped")
+                }
                 Logs.w("[tsubasa] engine exit, stopping service: $reason")
                 service?.stopRunner(false, reason)
             }
@@ -193,10 +232,9 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
     override fun close() {
         if (isTsubasa) synchronized(this) {
             engineState = "stopped"
+            finishTsubasaTraffic()
             mixed?.close()
             mixed = null
-            speedJob?.cancel()
-            speedJob = null
         }
         super.close()
         if (isTsubasa) return
