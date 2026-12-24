@@ -1,66 +1,87 @@
 # NekoBox + Tsubasa
 
-支持 Tsubasa 协议的 NekoBox（Android）。除原有 sing-box 协议节点（SOCKS、HTTP(S)、Shadowsocks、VMess、Trojan、VLESS、TUIC、Hysteria 1/2、WireGuard 等）外，可直接导入、连接 Tsubasa 节点，与其他节点同列管理。
+NekoBox + Tsubasa 是 NekoBox 的 Android 分支，原生支持 Tsubasa 协议，让 Tsubasa 与 sing-box 节点在同一列表中管理、在同一界面切换。
 
-## 下载
+- **节点管理**：Tsubasa 节点可通过链接导入或手动添加，与 SOCKS、HTTP(S)、Shadowsocks、VMess、Trojan、VLESS、TUIC、Hysteria 1/2、WireGuard 等节点并列使用。
+- **高丢包线路**：Tsubasa 是为高丢包线路设计的 UDP 隧道协议，支持 FEC 前向纠错、1–16 条路径及 obfs 混淆。
+- **流量接入**：独立引擎进程提供 Tsubasa 全流量 VPN 隧道，与 sing-box 核心隔离；支持分应用代理，也可通过本地 SOCKS5 / HTTP 代理接入。
+- **连接状态**：通知栏显示实时速率与累计流量，节点列表提供各节点的流量统计；连接后可在界面底部测试延迟。
 
-到 [Releases](https://github.com/3915610/nekobox-tsubasa/releases) 下载 APK（arm64-v8a）。
+## 下载与安装
 
-**签名说明**：本项目自签名，与官方版签名不同，无法覆盖安装官方版。先在官方版导出备份，卸载官方版，安装本版后导入备份恢复。本项目各版本签名一致，可直接覆盖升级。
+从 [GitHub Releases](https://github.com/3915610/nekobox-tsubasa/releases) 下载 APK。当前版本为 **`v1.4.2-tsubasa.8`**（`versionCode 243`），包名为 `moe.nb4a`，仅支持 `arm64-v8a`。`geosite` / `geoip` 规则集随包内置，首次启动时自动补齐。
 
-## Tsubasa 节点用法
+**从官方版迁移**：本项目采用自签名，与官方版签名不同，不能覆盖安装。备份格式兼容，请按以下顺序迁移：
 
-粘贴导入官方导入链接：
+1. 在官方版中导出备份，确认备份文件已保存。
+2. 卸载官方版，再安装本项目的 APK。
+3. 在本版中导入备份，恢复配置。
 
-```
-tsubasa://import/v1/<base64url 编码的 JSON>
-```
+**从本项目旧版本升级**：本项目各版本签名一致，可直接覆盖安装，无需卸载。
 
-JSON 字段示例（占位符）：
+## 快速开始
 
-```json
+1. **添加节点**：粘贴格式为 `tsubasa://import/v1/<base64url 编码的 JSON>` 的完整链接导入；也可手动新建 Tsubasa 节点，填写服务器、端口、密码以及 FEC、Obfs、Paths 参数。
+2. **建立连接**：在节点列表中选中该 Tsubasa 节点，启动 VPN 连接。
+3. **检查连接**：连接建立后，使用界面底部的延迟测试检查当前节点，在通知栏查看速率与累计流量。
+
+### 导入参数
+
+链接中 `/v1/` 后的部分是经 Base64URL 编码的 JSON。下例为**编码前**的内容；示例值不代表默认值。
+
+~~~json
 {
   "v": 1,
-  "name": "节点名称",
+  "name": "示例节点",
   "servers": ["example.com:15300"],
-  "password": "your-password",
+  "password": "<节点密码>",
   "fec": true,
   "obfs": false,
   "paths": 4
 }
-```
+~~~
 
-也可手动新建 Tsubasa 节点，填服务器、端口、密码及 FEC / Obfs / Paths（1–16）。
+| 字段 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `v` | 整数 | — | 导入格式版本；本文所述 v1 格式填写 `1` |
+| `name` | 字符串 | — | 节点显示名称 |
+| `servers` | 字符串数组 | — | 服务器地址列表，每项格式为 `host:port` |
+| `password` | 字符串 | — | 节点连接密码 |
+| `fec` | 布尔值 | — | 是否启用 FEC 前向纠错 |
+| `obfs` | 布尔值 | — | 是否启用混淆 |
+| `paths` | 整数 | — | 路径数，取值范围为 `1`–`16` |
 
-## 功能
+“—”表示未说明默认值，不表示该字段可以省略。
 
-- Tsubasa 全流量 VPN 隧道（独立引擎进程）
-- 通知栏速率与累计流量、节点列表流量统计
-- 底部延迟测试（已连接状态）
-- 本地混合代理 `127.0.0.1:2080`（SOCKS5 / HTTP，流量经 Tsubasa 隧道）
-- 分应用代理
-- geosite / geoip 规则集随包内置，首次启动自动补齐
+### 本地代理
+
+连接 Tsubasa 节点后，可将应用的 SOCKS5 或 HTTP 代理设为 `127.0.0.1:2080`。两种协议共用同一端口，经该代理接入的流量通过 Tsubasa 隧道出站。
 
 ## 已知限制
 
-Tsubasa 节点全流量走隧道，不进 sing-box 出站链：
+Tsubasa 与 sing-box 共享节点管理界面，但不共享出站链。分应用代理可以选择哪些应用使用 VPN；进入 Tsubasa VPN 的流量则全部经过隧道，不再交由 sing-box 分流。
 
-- 不支持链式代理、选择器与 sing-box 路由分流
-- 无直连速率显示
-- 不支持 TCP ping；分组 URL 测试对 Tsubasa 节点报错，用底部延迟测试
-- 本地 2080 代理不支持 UDP ASSOCIATE
-- Clash API 流量页不含 Tsubasa 流量
+| 范围 | 行为与替代方式 |
+| --- | --- |
+| 出站与路由 | Tsubasa 节点不进入 sing-box 出站链，因此不能用于链式代理、选择器或 sing-box 路由分流。 |
+| 流量统计 | 不显示直连速率，Clash API 流量页也不包含 Tsubasa 流量。请在通知栏查看隧道速率与累计流量，在节点列表查看节点统计。 |
+| 延迟测试 | Tsubasa 节点不支持 TCP ping，分组 URL 测试对这类节点会报错。请先连接节点，再使用界面底部的延迟测试。 |
+| 本地代理 | 隧道本身基于 UDP，但本地 `2080` 端口的 SOCKS5 接口不支持 `UDP ASSOCIATE`。 |
 
 ## 构建
 
-GitHub Actions：push 到 `main` 或手动触发 `build` workflow，产物 arm64 release APK（artifact `nekobox-arm64`，未签名）。
+**GitHub Actions**：推送到 `main` 或手动触发 `build` 工作流。工作流自动执行 ELF 修复，随后生成 `arm64-v8a` release APK。构建产物名为 `nekobox-arm64`，其中的 APK **未签名**。
 
-本地（JDK 17 + Android SDK）：`./gradlew :app:assembleOssRelease`。构建前需用 `tools/fixelf.py` 修复 `app/libs/tsubasa-engine.aar` 内引擎 `.so` 的 ELF 哈希，workflow 已自动执行。
+**本地构建**：准备 JDK 17 和 Android SDK。构建前，先使用 `tools/fixelf.py` 修复 `app/libs/tsubasa-engine.aar` 中引擎 `.so` 的 ELF 哈希，以处理两个 Go 运行时共存时的符号重定位问题。修复后在仓库根目录执行：
 
-## 许可证
-
-GPL-3.0；Tsubasa 引擎为 PolyForm Noncommercial，商用需原作者授权。
+~~~sh
+./gradlew :app:assembleOssRelease
+~~~
 
 ## 反馈
 
-提 [Issue](https://github.com/3915610/nekobox-tsubasa/issues)。
+请通过 [GitHub Issues](https://github.com/3915610/nekobox-tsubasa/issues) 反馈问题。报告连接或导入问题时，请勿附上真实节点地址、密码或完整导入链接。
+
+## 许可证
+
+本项目采用 GPL-3.0；Tsubasa 引擎采用 PolyForm Noncommercial，商用需取得原作者授权。
