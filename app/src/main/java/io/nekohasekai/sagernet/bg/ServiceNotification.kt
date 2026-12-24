@@ -223,6 +223,6 @@ class ServiceNotification(
                 (service as Service).stopForeground(true)
             }
         }
-        service.unregisterReceiver(this)
+        (service as Context).unregisterReceiver(this)
     }
 }
