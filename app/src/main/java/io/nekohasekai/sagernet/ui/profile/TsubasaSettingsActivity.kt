@@ -30,7 +30,7 @@ class TsubasaSettingsActivity : ProfileSettingsActivity<TsubasaBean>() {
         serverPort = DataStore.serverPort
         password = DataStore.serverPassword
         fec = DataStore.profileCacheStore.getBoolean("tsubasaFec", true)
-        obfs = DataStore.profileCacheStore.getBoolean("tsubasaObfs", true)
+        obfs = DataStore.profileCacheStore.getBoolean("tsubasaObfs", false)
         paths = DataStore.profileCacheStore.getInt("tsubasaPaths", 4).coerceIn(1, 16)
         extra = DataStore.profileCacheStore.getString("tsubasaExtra", "") ?: ""
     }

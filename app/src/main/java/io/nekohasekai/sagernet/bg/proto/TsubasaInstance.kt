@@ -1,126 +1,240 @@
 package io.nekohasekai.sagernet.bg.proto
 
-import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
-import android.os.Build
-import androidx.core.content.ContextCompat
-import io.nekohasekai.sagernet.bg.TsubasaVpnService
+import android.content.ServiceConnection
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
+import android.os.RemoteException
+import io.nekohasekai.sagernet.bg.TsubasaVpnService as Host
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.fmt.tsubasa.TsubasaBean
 import io.nekohasekai.sagernet.ktx.Logs
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.UUID
 
-/** bg-process side of the tsubasa engine. The engine itself runs in the
- *  dedicated ":tsubasa" process (TsubasaVpnService): its gomobile Go
- *  runtime collides with sing-box libcore's runtime in one process
- *  (cgocallback fatal -> :bg death -> Android restart -> UI flap).
- *  This object only starts/stops that service and relays its
- *  state/log/error broadcasts into the app log and service lifecycle. */
 object TsubasaInstance {
+    private val main = Handler(Looper.getMainLooper())
 
-    private val lock = Any()
-    private val generation = AtomicInteger(0)
+    // Controller state, ServiceConnection callbacks and incoming Messenger
+    // messages all belong to the main looper. Public operations always post,
+    // even from main, so callbacks cannot re-enter a partial transition.
+    private class Request(
+        val ctx: Context,
+        val args: Bundle,
+        val onState: (String) -> Unit,
+        val onExit: ((String) -> Unit)?
+    )
 
-    @Volatile private var receiver: BroadcastReceiver? = null
-    // captured at launch: stopRunner nulls DataStore.vpnService before
-    // killProcesses(), so close() cannot rely on it to send STOP
-    @Volatile private var appContext: Context? = null
-    @Volatile private var receiverContext: Context? = null
-    @Volatile private var stoppedLatch: CountDownLatch? = null
-    @Volatile private var intentionalStop = false
+    private var current: Session? = null
+    private var pending: Request? = null
 
     fun launch(
         bean: TsubasaBean,
         onState: (String) -> Unit = {},
         onExit: ((String) -> Unit)? = null
     ) {
-        val ctx = DataStore.vpnService
+        val ctx = DataStore.vpnService?.applicationContext
             ?: throw IllegalStateException("Tsubasa requires VPN mode")
-        synchronized(lock) {
-            appContext = ctx.applicationContext
-            unregisterLocked()
-            intentionalStop = false
-            val gen = generation.incrementAndGet()
-            stoppedLatch = CountDownLatch(1)
-            val recv = object : BroadcastReceiver() {
-                override fun onReceive(context: Context, intent: Intent) {
-                    if (gen != generation.get()) return
-                    val value = intent.getStringExtra(TsubasaVpnService.EXTRA_VALUE) ?: ""
-                    when (intent.getStringExtra(TsubasaVpnService.EXTRA_KIND)) {
-                        "state" -> {
-                            Logs.i("[tsubasa] state=$value")
-                            android.util.Log.i("TsubasaInstance", "state=$value")
-                            if (!intentionalStop) onState(value)
-                        }
-                        "log" -> Logs.w(value)
-                        "error" -> {
-                            if (!intentionalStop) onState("error: $value")
-                            Logs.w("[tsubasa] engine error: $value")
-                            stoppedLatch?.countDown()
-                            if (!intentionalStop) onExit?.invoke(value)
-                        }
-                        "stopped" -> stoppedLatch?.countDown()
-                    }
-                }
-            }
-            receiver = recv
-            receiverContext = ctx
-            val filter = IntentFilter(TsubasaVpnService.ACTION_EVENT)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                ctx.registerReceiver(recv, filter, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                ctx.registerReceiver(recv, filter)
-            }
-            val intent = Intent(ctx, TsubasaVpnService::class.java)
-                .setAction(TsubasaVpnService.ACTION_START)
-                .putExtra("name", bean.name ?: "")
-                .putExtra("serverAddress", bean.serverAddress ?: "")
-                .putExtra("serverPort", bean.serverPort ?: 15300)
-                .putExtra("password", bean.password ?: "")
-                .putExtra("fec", bean.fec ?: true)
-                .putExtra("obfs", bean.obfs ?: true)
-                .putExtra("paths", bean.paths ?: 4)
-                .putExtra("extra", bean.extra ?: "")
-                .putExtra("proxyApps", DataStore.proxyApps)
-                .putExtra("bypass", DataStore.bypass)
-                .putExtra("individual", DataStore.individual)
-            Logs.i("[tsubasa] starting engine process server=${bean.serverAddress}:${bean.serverPort}")
-            ContextCompat.startForegroundService(ctx, intent)
+        val req = Request(ctx, Bundle().apply {
+            putString("name", bean.name.orEmpty())
+            putString("serverAddress", bean.serverAddress.orEmpty())
+            putInt("serverPort", bean.serverPort ?: 15300)
+            putString("password", bean.password.orEmpty())
+            putBoolean("fec", bean.fec ?: true)
+            putBoolean("obfs", bean.obfs ?: false)
+            putInt("paths", bean.paths ?: 4)
+            putString("extra", bean.extra.orEmpty())
+            putBoolean("proxyApps", DataStore.proxyApps)
+            putBoolean("bypass", DataStore.bypass)
+            putString("individual", DataStore.individual)
+        }, onState, onExit)
+        main.post {
+            pending = req
+            val s = current
+            if (s == null) pump() else s.close()
         }
     }
 
     fun close() {
-        val ctx = appContext ?: DataStore.vpnService
-        synchronized(lock) {
-            intentionalStop = true
-            generation.incrementAndGet()
-            if (ctx != null) {
-                runCatching {
-                    ctx.startService(
-                        Intent(ctx, TsubasaVpnService::class.java)
-                            .setAction(TsubasaVpnService.ACTION_STOP)
-                    )
-                }
-            }
-            // wait briefly for the engine process to confirm stop, but
-            // never block the main thread long enough to ANR
-            val latch = stoppedLatch
-            if (latch != null && android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
-                latch.await(3, TimeUnit.SECONDS)
-            }
-            unregisterLocked()
-            stoppedLatch = null
+        main.post {
+            pending = null
+            current?.close()
         }
     }
 
-    private fun unregisterLocked() {
-        val ctx = receiverContext
-        if (ctx != null) receiver?.let { runCatching { ctx.unregisterReceiver(it) } }
-        receiver = null
-        receiverContext = null
+    private fun pump() {
+        if (current != null) return
+        val req = pending ?: return
+        pending = null
+        val s = Session(req)
+        current = s
+        s.bind()
+    }
+
+    private class Session(val req: Request) : ServiceConnection {
+        val id: String = UUID.randomUUID().toString()
+        var bound = false
+        var closing = false
+        var binder: IBinder? = null
+        var remote: Messenger? = null
+        var failure: String? = null
+        var startSent = false
+
+        val death = IBinder.DeathRecipient { main.post { dead() } }
+
+        val bindTimeout = Runnable {
+            if (current === this && !startSent) finish("engine host bind timed out")
+        }
+
+        val slowStop = Runnable {
+            if (current === this && closing) {
+                Logs.w("[tsubasa] session=$id still waiting for host death")
+            }
+        }
+
+        val inbox = Messenger(Handler(Looper.getMainLooper()) { msg ->
+            if (current === this && msg.what == Host.EVENT &&
+                msg.data.getString(Host.SID) == id && !closing
+            ) {
+                val value = msg.data.getString(Host.VALUE).orEmpty()
+                when (msg.data.getString(Host.KIND)) {
+                    "state" -> {
+                        Logs.i("[tsubasa] session=$id state=$value")
+                        req.onState(value)
+                    }
+                    "log" -> Logs.w("[tsubasa] $value")
+                    "error" -> {
+                        // Diagnostic only. Not an acknowledgement of teardown.
+                        failure = value
+                        Logs.w("[tsubasa] session=$id error=$value")
+                    }
+                    "busy" -> {
+                        // The host explicitly rejected START: this request
+                        // owns no remote engine. Never STOP another owner.
+                        startSent = false
+                        finish(value)
+                    }
+                }
+            }
+            true
+        })
+
+        fun bind() {
+            try {
+                bound = req.ctx.bindService(
+                    Intent(req.ctx, Host::class.java).setAction(Host.CONTROL),
+                    this, Context.BIND_AUTO_CREATE
+                )
+                if (bound) main.postDelayed(bindTimeout, 10_000)
+                else finish("engine host bind rejected")
+            } catch (e: RuntimeException) {
+                finish(e.message ?: "engine host bind failed")
+            }
+        }
+
+        override fun onServiceConnected(name: ComponentName, service: IBinder) {
+            if (current !== this) return
+            // BIND_AUTO_CREATE can deliver a replacement Binder. A session
+            // must never send its original START twice.
+            if (startSent) {
+                if (binder !== service && binder?.isBinderAlive == false) dead()
+                return
+            }
+            main.removeCallbacks(bindTimeout)
+            binder = service
+            val peer = Messenger(service)
+            remote = peer
+            try {
+                service.linkToDeath(death, 0)
+                val start = Message.obtain(null, Host.START).apply {
+                    replyTo = inbox
+                    data = Bundle(req.args).apply { putString(Host.SID, id) }
+                }
+                peer.send(start)
+                startSent = true
+                Logs.i("[tsubasa] START session=$id")
+            } catch (e: RemoteException) {
+                // linkToDeath failed, the Binder died, or the START parcel
+                // was rejected (e.g. TransactionTooLargeException).
+                finish(e.message ?: "engine host START failed")
+            }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) {
+            if (current !== this) return
+            if (!startSent || binder?.isBinderAlive == false) dead()
+            // Otherwise the death recipient remains installed.
+        }
+
+        override fun onNullBinding(name: ComponentName) {
+            if (current === this && !startSent) finish("engine host returned null Binder")
+        }
+
+        override fun onBindingDied(name: ComponentName) {
+            if (current !== this) return
+            if (!startSent || binder?.isBinderAlive == false) {
+                dead()
+            } else {
+                failure = "engine service binding died"
+                sendStop()
+            }
+        }
+
+        fun close() {
+            if (closing) return
+            closing = true
+            if (!startSent) {
+                finish(null)
+            } else {
+                sendStop()
+                main.postDelayed(slowStop, 4000)
+            }
+        }
+
+        fun sendStop() {
+            try {
+                remote?.send(Message.obtain(null, Host.STOP).apply {
+                    data = Bundle().apply { putString(Host.SID, id) }
+                })
+            } catch (e: RemoteException) {
+                Logs.w("[tsubasa] STOP session=$id: ${e.javaClass.simpleName}")
+                if (binder?.isBinderAlive == false) dead()
+            }
+        }
+
+        fun dead() {
+            if (current !== this) return
+            Logs.i("[tsubasa] host dead session=$id closing=$closing")
+            finish(if (closing) null else failure ?: "tsubasa engine process exited")
+        }
+
+        fun finish(error: String?) {
+            if (current !== this) return
+            current = null
+            main.removeCallbacks(bindTimeout)
+            main.removeCallbacks(slowStop)
+            binder?.let { runCatching { it.unlinkToDeath(death, 0) } }
+            if (bound) runCatching { req.ctx.unbindService(this) }
+            binder = null
+            remote = null
+            bound = false
+            try {
+                if (!closing && error != null) {
+                    Logs.w("[tsubasa] session=$id: $error")
+                    try {
+                        req.onState("error: $error")
+                    } finally {
+                        req.onExit?.invoke(error)
+                    }
+                }
+            } finally {
+                pump()
+            }
+        }
     }
 }

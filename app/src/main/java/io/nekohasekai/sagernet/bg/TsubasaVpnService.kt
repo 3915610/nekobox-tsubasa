@@ -1,19 +1,20 @@
 package io.nekohasekai.sagernet.bg
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
+import android.os.Message
+import android.os.Messenger
 import android.os.Process
+import android.os.RemoteException
+import android.os.SystemClock
 import android.util.Log
-import androidx.core.app.NotificationCompat
 import com.tsubasa.android.engine.Engine
 import com.tsubasa.android.engine.Events
 import com.tsubasa.android.engine.Protector
@@ -21,199 +22,361 @@ import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.fmt.tsubasa.TsubasaBean
 import io.nekohasekai.sagernet.fmt.tsubasa.engineConfigJson
 import io.nekohasekai.sagernet.fmt.tsubasa.extraServers
+import org.json.JSONObject
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.concurrent.thread
 
-/**
- * tsubasa engine host in its own ":tsubasa" process.
- *
- * The tsubasa gomobile AAR and sing-box libcore are two separate Go
- * runtimes; in one process their cgo callbacks collide
- * ("fatal error: unknown caller pc" in runtime.cgocallback), killing the
- * :bg process, which Android then restarts -- the connect/disconnect flap
- * seen on real devices. This process loads only the tsubasa runtime and
- * kills itself on stop so no stale runtime survives into the next session.
- * It must never touch Logs/Libcore/DataStore (that would load libcore).
- * State/log/error go back to :bg via package-scoped broadcasts.
- */
 class TsubasaVpnService : VpnService() {
-
     companion object {
-        const val ACTION_START = "io.nekohasekai.sagernet.TSUBASA_START"
-        const val ACTION_STOP = "io.nekohasekai.sagernet.TSUBASA_STOP"
-        const val ACTION_EVENT = "io.nekohasekai.sagernet.TSUBASA_EVENT"
-        const val EXTRA_KIND = "kind" // state | log | error | stopped
-        const val EXTRA_VALUE = "value"
-        private const val CHANNEL_ID = "service-tsubasa"
-        private const val NOTIFICATION_ID = 31029
-    }
+        const val CONTROL = "io.nekohasekai.sagernet.TSUBASA_BIND"
+        const val START = 1
+        const val STOP = 2
+        const val EVENT = 3
+        const val SID = "session"
+        const val KIND = "kind"
+        const val VALUE = "value"
 
-    private val lock = Any()
-    private val generation = AtomicInteger(0)
-    @Volatile private var worker: Thread? = null
-    @Volatile private var intentionalStop = false
-    private val mainHandler = Handler(Looper.getMainLooper())
+        private const val TAG = "TsubasaVpnService"
+        private const val STOP_BUDGET_MS = 1500L
+        private const val REPORT_MS = 30_000L
 
-    override fun onCreate() {
-        super.onCreate()
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW)
+        // Only extract numeric, named measurements. Never forward a raw line:
+        // engine errors may contain URLs, credentials or full configurations.
+        private val metric = Regex(
+            """\b(rtt_ms|rtt|loss_pct|loss|pmtu|mtu|retransmits|recovered|reordered|drops|rx_bps|tx_bps)\s*[:=]\s*(\d{1,16}(?:\.\d{1,8})?)(ms|us|%)?(?![\w.:])""",
+            RegexOption.IGNORE_CASE
         )
+        private val topics = arrayOf(
+            "unreachable", "timeout", "failed", "error", "pmtu", "calibrat",
+            "reorder", "harq", "fec", "loss", "rtt", "path"
+        )
+
+        private val numberKeys = arrayOf(
+            "fecGen", "fecMin", "fecTarget", "paths", "wireMtu", "tunMtu",
+            "keepaliveSeconds", "hopSeconds"
+        )
+        private val boolKeys = arrayOf(
+            "obfs", "fec", "harq", "blockIPv6", "calibrate", "pmtu", "reorder"
+        )
+
+        private fun effective(c: JSONObject): String = buildString {
+            for (key in boolKeys) {
+                append("$key=${c.opt(key) as? Boolean ?: "absent/nonboolean"} ")
+            }
+            for (key in numberKeys) {
+                append("$key=${c.opt(key) as? Number ?: "absent/nonnumeric"} ")
+            }
+            // Unknown free-form strings, including a custom prefix, stay private.
+            append("transport=")
+            append(when (c.optString("transport")) {
+                "udp" -> "udp"
+                "tcp" -> "tcp"
+                "" -> "absent"
+                else -> "other"
+            })
+            append(" obfsPrefix=")
+            append(when (c.optString("obfsPrefix")) {
+                "none" -> "none"
+                "" -> "empty/absent"
+                else -> "custom"
+            })
+        }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_START -> {
-                startForeground(NOTIFICATION_ID, buildNotification("Tsubasa connecting"))
-                startEngine(intent)
+    private val main = Handler(Looper.getMainLooper())
+    private val control = Messenger(Handler(Looper.getMainLooper()) { msg ->
+        if (msg.sendingUid == Process.myUid()) {
+            val id = msg.data.getString(SID)
+            if (!id.isNullOrEmpty()) {
+                when (msg.what) {
+                    START -> msg.replyTo?.let { start(id, msg.data, it) }
+                    STOP -> if (id == session) finish(null)
+                }
             }
-            ACTION_STOP -> stopEngine(intentional = true)
-            else -> stopEngine(intentional = true)
         }
-        return START_NOT_STICKY
+        true
+    })
+
+    private var session: String? = null
+    private var client: Messenger? = null
+    private val stopping = AtomicBoolean(false)
+    private var engineDone: CountDownLatch? = null
+    private val ownerDeath = IBinder.DeathRecipient {
+        Process.killProcess(Process.myPid())
     }
+
+    private val protects = AtomicLong()
+    private val protectErrors = AtomicLong()
+    private val maxProtectNs = AtomicLong()
+    private val engineLines = AtomicLong()
+    private val sampledLines = AtomicLong()
+    private val nextSample = Array(topics.size) { AtomicLong() }
+
+    private fun counters(): String =
+        "protectCalls=${protects.get()} protectFailures=${protectErrors.get()} " +
+            "maxProtectUs=${maxProtectNs.get() / 1000} " +
+            "engineLines=${engineLines.get()} sampled=${sampledLines.get()}"
+
+    private val report = object : Runnable {
+        override fun run() {
+            if (!stopping.get()) {
+                Log.i(TAG, "stats session=$session ${counters()}")
+                main.postDelayed(this, REPORT_MS)
+            }
+        }
+    }
+
+    override fun onBind(intent: Intent): IBinder? =
+        if (intent.action == CONTROL) control.binder else super.onBind(intent)
 
     override fun onRevoke() {
-        Log.w("TsubasaVpnService", "onRevoke")
-        broadcast("error", "VPN revoked")
-        stopEngine(intentional = false)
+        // Android does not guarantee the main thread for onRevoke().
+        main.post { finish("VPN revoked") }
         super.onRevoke()
     }
 
-    private fun startEngine(intent: Intent) {
-        val bean = TsubasaBean().apply {
-            name = intent.getStringExtra("name") ?: ""
-            serverAddress = intent.getStringExtra("serverAddress") ?: ""
-            serverPort = intent.getIntExtra("serverPort", 15300)
-            password = intent.getStringExtra("password") ?: ""
-            fec = intent.getBooleanExtra("fec", true)
-            obfs = intent.getBooleanExtra("obfs", true)
-            paths = intent.getIntExtra("paths", 4)
-            extra = intent.getStringExtra("extra") ?: ""
-            initializeDefaultValues()
+    override fun onDestroy() {
+        if (session != null) finish(null)
+        super.onDestroy()
+    }
+
+    private fun start(id: String, data: Bundle, peer: Messenger) {
+        if (session != null || stopping.get()) {
+            send(peer, id, "busy", "previous engine host still alive")
+            return
         }
-        val proxyApps = intent.getBooleanExtra("proxyApps", false)
-        val bypass = intent.getBooleanExtra("bypass", false)
-        val individual = intent.getStringExtra("individual") ?: ""
-        synchronized(lock) {
-            stopLocked()
-            intentionalStop = false
-            val gen = generation.incrementAndGet()
-            val protectFailed = AtomicBoolean(false)
-            val t = Thread({
-                var failure: String? = null
+
+        session = id
+        client = peer
+        try {
+            peer.binder.linkToDeath(ownerDeath, 0)
+            val bean = TsubasaBean().apply {
+                name = data.getString("name").orEmpty()
+                serverAddress = data.getString("serverAddress").orEmpty()
+                serverPort = data.getInt("serverPort", 15300)
+                password = data.getString("password").orEmpty()
+                fec = data.getBoolean("fec", true)
+                obfs = data.getBoolean("obfs", false)
+                paths = data.getInt("paths", 4)
+                extra = data.getString("extra").orEmpty()
+                initializeDefaultValues()
+            }
+            Log.i(TAG, "resolve session=$id pid=${Process.myPid()}")
+            thread(name = "tsubasa-resolve") {
                 try {
                     val endpoints = resolve(bean)
-                    val fd = establishTsubasaVpn(proxyApps, bypass, individual)
-                    val protector = object : Protector {
-                        override fun protect(fd: Long): Boolean {
-                            val ok = this@TsubasaVpnService.protect(fd.toInt())
-                            if (!ok && protectFailed.compareAndSet(false, true)) {
-                                broadcast("log", "[tsubasa] protect(fd=$fd) returned false")
-                            }
-                            return ok
-                        }
-                    }
-                    val events = object : Events {
-                        override fun onLog(line: String) {
-                            Log.i("TsubasaVpnService", line)
-                            if (line.contains("error", true) || line.contains("fail", true) ||
-                                line.contains("timeout", true) || line.contains("unreachable", true)
-                            ) broadcast("log", "[tsubasa] $line")
-                        }
-
-                        override fun onState(state: String) {
-                            Log.i("TsubasaVpnService", "state=$state gen=$gen")
-                            broadcast("state", state)
-                            if (state == "connected") {
-                                mainHandler.post {
-                                    getSystemService(NotificationManager::class.java)
-                                        .notify(NOTIFICATION_ID, buildNotification("Tsubasa connected"))
-                                }
+                    val config = JSONObject(bean.engineConfigJson(endpoints))
+                    main.post {
+                        if (!stopping.get()) {
+                            try {
+                                establishAndRun(config, data, endpoints)
+                            } catch (e: Throwable) {
+                                fail(e)
                             }
                         }
                     }
-                    broadcast("log", "[tsubasa] starting engine endpoints=$endpoints")
-                    Engine.start(bean.engineConfigJson(endpoints), fd.toLong(), protector, events)
-                    broadcast("log", "[tsubasa] engine exited")
-                } catch (t: Throwable) {
-                    failure = t.message ?: t.javaClass.simpleName
-                    Log.e("TsubasaVpnService", "engine failed gen=$gen", t)
-                } finally {
-                    val notify = synchronized(lock) {
-                        if (worker === Thread.currentThread()) worker = null
-                        gen == generation.get() && !intentionalStop
-                    }
-                    if (notify) {
-                        broadcast("error", failure ?: "tsubasa engine stopped")
-                        finishAndKill()
-                    }
+                } catch (e: Throwable) {
+                    main.post { fail(e) }
                 }
-            }, "tsubasa-engine-$gen")
-            worker = t
-            t.start()
+            }
+        } catch (e: Throwable) {
+            fail(e)
         }
     }
 
-    private fun stopEngine(intentional: Boolean) {
-        synchronized(lock) {
-            intentionalStop = intentional
-            generation.incrementAndGet()
-            stopLocked()
-        }
-        if (intentional) broadcast("stopped", "")
-        finishAndKill()
-    }
-
-    private fun stopLocked() {
-        val t = worker ?: return
-        runCatching { Engine.stop() }
-        if (t !== Thread.currentThread()) t.join(10_000)
-        if (worker === t) worker = null
-    }
-
-    private fun finishAndKill() {
-        mainHandler.post {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            // unload the Go runtime with the process; next start is clean
-            mainHandler.postDelayed({ Process.killProcess(Process.myPid()) }, 300)
-        }
-    }
-
-    private fun establishTsubasaVpn(proxyApps: Boolean, bypass: Boolean, individual: String): Int {
-        val configureIntent = packageManager.getLaunchIntentForPackage(packageName)?.let {
-            PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_IMMUTABLE)
-        }
+    private fun establishAndRun(config: JSONObject, data: Bundle, endpoints: List<String>) {
+        val id = checkNotNull(session)
+        val peer = checkNotNull(client)
+        val dns = config.getJSONArray("dns")
+        val mtu = config.getInt("tunMtu")
+        val v4 = config.getString("tunAddr")
+        val v6 = config.getString("tunAddr6")
         val builder = Builder()
             .setSession(getString(R.string.app_name))
-            .setMtu(1380)
+            .setMtu(mtu)
             .setBlocking(false)
-        if (configureIntent != null) builder.setConfigureIntent(configureIntent)
-        builder.addAddress("10.9.0.2", 24)
-        builder.addAddress("fd09::2", 64)
+
+        packageManager.getLaunchIntentForPackage(packageName)?.let {
+            builder.setConfigureIntent(
+                PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_IMMUTABLE)
+            )
+        }
+
+        fun addCidr(cidr: String) {
+            val slash = cidr.lastIndexOf('/')
+            require(slash > 0) { "invalid TUN CIDR" }
+            builder.addAddress(cidr.substring(0, slash), cidr.substring(slash + 1).toInt())
+        }
+
+        addCidr(v4)
         builder.addRoute("0.0.0.0", 0)
-        builder.addRoute("::", 0)
-        builder.addDnsServer("1.1.1.1")
-        // never pin underlying networks (official app parity)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
-        if (proxyApps) {
-            if (!bypass) builder.addAllowedApplication(packageName)
-            for (pkg in individual.split('\n').filter { it.isNotBlank() }) {
-                if (pkg == packageName) continue
+        if (v6.isNotBlank()) {
+            addCidr(v6)
+            builder.addRoute("::", 0)
+        }
+        var dns4 = 0
+        var dns6 = 0
+        for (i in 0 until dns.length()) {
+            try {
+                val literal = dns.getString(i)
+                builder.addDnsServer(literal)
+                if (':' in literal) dns6++ else dns4++
+            } catch (_: IllegalArgumentException) {
+                Log.w(TAG, "session=$id ignoring invalid DNS index=$i")
+            }
+        }
+        val metered = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        if (metered) builder.setMetered(false)
+
+        val split = data.getBoolean("proxyApps")
+        val bypass = data.getBoolean("bypass")
+        var listed = 0
+        var missing = 0
+        if (split) {
+            if (!bypass) {
+                builder.addAllowedApplication(packageName)
+                listed++
+            }
+            for (pkg in data.getString("individual").orEmpty().lineSequence()
+                .map { it.trim() }.filter { it.isNotEmpty() && it != packageName }.distinct()) {
                 try {
                     if (bypass) builder.addDisallowedApplication(pkg)
                     else builder.addAllowedApplication(pkg)
+                    listed++
                 } catch (_: PackageManager.NameNotFoundException) {
+                    missing++
                 }
             }
         }
-        val conn = builder.establish() ?: throw IllegalStateException("VPN establish failed")
-        return conn.detachFd()
+
+        val mode = if (!split) "all" else if (bypass) "denylist" else "allowlist"
+        Log.i(TAG, "config session=$id ${effective(config)}")
+        // TUN interface addresses are local, not remote server addresses.
+        Log.i(TAG, "builder session=$id tun4=$v4 tun6=${v6.ifBlank { "none" }} " +
+            "default4=true default6=${v6.isNotBlank()} dns4=$dns4 dns6=$dns6 " +
+            "dnsRequested=${dns.length()} blocking=false allowBypass=false " +
+            "allowFamily=implicit underlying=system metered=${if (metered) "false" else "default"} " +
+            "apps=$mode entries=$listed missing=$missing " +
+            "endpoints4=${endpoints.count { !it.startsWith("[") }} " +
+            "endpoints6=${endpoints.count { it.startsWith("[") }}")
+
+        val text = config.toString()
+        val protector = object : Protector {
+            override fun protect(fd: Long): Boolean {
+                protects.incrementAndGet()
+                val t = SystemClock.elapsedRealtimeNanos()
+                var ok = false
+                try {
+                    ok = this@TsubasaVpnService.protect(fd.toInt())
+                    return ok
+                } finally {
+                    val ns = SystemClock.elapsedRealtimeNanos() - t
+                    var prev = maxProtectNs.get()
+                    while (ns > prev && !maxProtectNs.compareAndSet(prev, ns)) {
+                        prev = maxProtectNs.get()
+                    }
+                    if (!ok && protectErrors.incrementAndGet() == 1L) {
+                        Log.w(TAG, "session=$id first socket protect failure")
+                        send(peer, id, "log", "session=$id socket protect failed")
+                    }
+                }
+            }
+        }
+        val events = object : Events {
+            override fun onLog(line: String) {
+                if (stopping.get()) return
+                engineLines.incrementAndGet()
+                // Bounded work even when the native side emits a very long line.
+                val s = line.take(512)
+                val index = topics.indexOfFirst { s.contains(it, ignoreCase = true) }
+                if (index < 0) return
+                val gate = nextSample[index]
+                val now = SystemClock.elapsedRealtime()
+                val prev = gate.get()
+                if (now < prev || !gate.compareAndSet(prev, now + REPORT_MS)) return
+                val fields = metric.findAll(s).take(6).joinToString(" ") {
+                    "${it.groupValues[1]}=${it.groupValues[2]}${it.groupValues[3]}"
+                }
+                sampledLines.incrementAndGet()
+                Log.i(TAG, "engine session=$id topic=${topics[index]} $fields")
+            }
+
+            override fun onState(state: String) {
+                if (!stopping.get()) send(peer, id, "state", state)
+            }
+        }
+
+        val done = CountDownLatch(1)
+        val fd = (builder.establish() ?: error("VPN establish failed")).use { it.detachFd() }
+        engineDone = done
+        main.postDelayed(report, REPORT_MS)
+        thread(name = "tsubasa-engine") {
+            var reason = "tsubasa engine exited"
+            try {
+                if (!stopping.get()) Engine.start(text, fd.toLong(), protector, events)
+            } catch (e: Throwable) {
+                reason = "Engine.start: ${e.javaClass.simpleName}"
+                Log.e(TAG, "engine session=$id $reason")
+            } finally {
+                done.countDown()
+                main.post { finish(reason) }
+            }
+        }
+    }
+
+    private fun fail(e: Throwable) {
+        if (!stopping.get()) {
+            val reason = "startup: ${e.javaClass.simpleName}"
+            Log.e(TAG, "session=$session $reason")
+            finish(reason)
+        }
+    }
+
+    private fun finish(reason: String?) {
+        if (!stopping.compareAndSet(false, true)) return
+        main.removeCallbacks(report)
+        val done = engineDone
+        Log.i(TAG, "retire session=$session pid=${Process.myPid()} ${counters()}")
+        if (reason != null) {
+            val peer = client
+            val id = session
+            if (peer != null && id != null) send(peer, id, "error", reason)
+        }
+        thread(name = "tsubasa-retire") {
+            try {
+                if (done != null && !done.await(STOP_BUDGET_MS, TimeUnit.MILLISECONDS)) {
+                    Log.w(TAG, "stop watchdog session=$session")
+                }
+            } finally {
+                Process.killProcess(Process.myPid())
+            }
+        }
+        if (done != null && done.count != 0L) {
+            thread(name = "tsubasa-stop") {
+                runCatching { Engine.stop() }
+                    .onFailure { Log.w(TAG, "Engine.stop: ${it.javaClass.simpleName}") }
+            }
+        }
+    }
+
+    private fun send(peer: Messenger, id: String, kind: String, value: String) {
+        try {
+            peer.send(Message.obtain(null, EVENT).apply {
+                data = Bundle().apply {
+                    putString(SID, id)
+                    putString(KIND, kind)
+                    putString(VALUE, value.take(4096))
+                }
+            })
+        } catch (_: RemoteException) {
+            // For the active peer, ownerDeath handles client process loss.
+        }
     }
 
     private fun resolve(bean: TsubasaBean): List<String> {
@@ -222,7 +385,7 @@ class TsubasaVpnService : VpnService() {
         val result = LinkedHashSet<String>()
         for (server in hosts) {
             val colon = server.lastIndexOf(':')
-            require(colon > 0) { "bad tsubasa server: $server" }
+            require(colon > 0) { "bad tsubasa server" }
             val host = server.substring(0, colon).trim('[', ']')
             val port = server.substring(colon + 1).toInt()
             val all = InetAddress.getAllByName(host)
@@ -234,25 +397,5 @@ class TsubasaVpnService : VpnService() {
         }
         require(result.isNotEmpty()) { "no tsubasa server resolved" }
         return result.toList()
-    }
-
-    private fun broadcast(kind: String, value: String) {
-        sendBroadcast(Intent(ACTION_EVENT).setPackage(packageName)
-            .putExtra(EXTRA_KIND, kind).putExtra(EXTRA_VALUE, value))
-    }
-
-    private fun buildNotification(text: String): Notification {
-        val openIntent = packageManager.getLaunchIntentForPackage(packageName)
-        val pending = openIntent?.let {
-            PendingIntent.getActivity(this, 1, it, PendingIntent.FLAG_IMMUTABLE)
-        }
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_service_active)
-            .setContentTitle(getString(R.string.app_name))
-            .setContentText(text)
-            .setContentIntent(pending)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .build()
     }
 }

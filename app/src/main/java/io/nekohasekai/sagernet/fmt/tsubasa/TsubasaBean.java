@@ -23,7 +23,7 @@ public class TsubasaBean extends AbstractBean {
         super.initializeDefaultValues();
         if (password == null) password = "";
         if (fec == null) fec = true;
-        if (obfs == null) obfs = true;
+        if (obfs == null) obfs = false;
         if (paths == null || paths < 1) paths = 4;
         if (extra == null) extra = "";
     }

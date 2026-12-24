@@ -37,7 +37,7 @@ fun tsubasaBeanFromJson(json: JSONObject): TsubasaBean {
         ?: throw IllegalArgumentException("tsubasa link bad port")
     bean.password = json.optString("password", "")
     bean.fec = json.optBoolean("fec", true)
-    bean.obfs = json.optBoolean("obfs", true)
+    bean.obfs = json.optBoolean("obfs", false)
     bean.paths = json.optInt("paths", 4).coerceIn(1, 16)
     // keep every other engine field verbatim for connect time
     val extra = JSONObject()
@@ -62,7 +62,7 @@ fun TsubasaBean.engineConfigJson(resolvedServers: List<String>): String {
     json.put("servers", JSONArray(resolvedServers))
     json.put("password", password ?: "")
     json.put("fec", fec ?: true)
-    json.put("obfs", obfs ?: true)
+    json.put("obfs", obfs ?: false)
     json.put("paths", paths ?: 4)
     if (!json.has("fecGen")) json.put("fecGen", 16)
     if (!json.has("fecMin")) json.put("fecMin", 0)
@@ -102,7 +102,7 @@ fun TsubasaBean.toUri(): String {
     json.put("servers", servers)
     json.put("password", password ?: "")
     json.put("fec", fec ?: true)
-    json.put("obfs", obfs ?: true)
+    json.put("obfs", obfs ?: false)
     json.put("paths", paths ?: 4)
     val b64 = Base64.encodeToString(
         json.toString().toByteArray(Charsets.UTF_8),
@@ -118,7 +118,7 @@ fun TsubasaBean.toConfigBean(): ConfigBean {
     json.put("serverPort", serverPort ?: 15300)
     json.put("password", password ?: "")
     json.put("fec", fec ?: true)
-    json.put("obfs", obfs ?: true)
+    json.put("obfs", obfs ?: false)
     json.put("paths", paths ?: 4)
     json.put("extra", extra ?: "")
     return ConfigBean().apply {
@@ -137,7 +137,7 @@ fun tsubasaBeanFromConfigBean(cb: ConfigBean): TsubasaBean {
         serverPort = json.optInt("serverPort", 15300)
         password = json.optString("password", "")
         fec = json.optBoolean("fec", true)
-        obfs = json.optBoolean("obfs", true)
+        obfs = json.optBoolean("obfs", false)
         paths = json.optInt("paths", 4)
         extra = json.optString("extra", "")
         initializeDefaultValues()
