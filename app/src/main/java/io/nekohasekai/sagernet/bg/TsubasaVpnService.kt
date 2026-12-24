@@ -20,6 +20,7 @@ import com.tsubasa.android.engine.Events
 import com.tsubasa.android.engine.Protector
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.fmt.tsubasa.TsubasaBean
+import io.nekohasekai.sagernet.fmt.tsubasa.TsubasaPortInput
 import io.nekohasekai.sagernet.fmt.tsubasa.engineConfigJson
 import io.nekohasekai.sagernet.fmt.tsubasa.extraServers
 import org.json.JSONObject
@@ -191,6 +192,8 @@ class TsubasaVpnService : VpnService() {
                 obfs = data.getBoolean("obfs", false)
                 paths = data.getInt("paths", 4)
                 extra = data.getString("extra").orEmpty()
+                portRange = TsubasaPortInput.range(data.getString("portRange")).orEmpty()
+                portHopSeconds = TsubasaPortInput.hopSeconds(data.getInt("portHopSeconds", 0).toString())
                 initializeDefaultValues()
             }
             Log.i(TAG, "resolve session=$id pid=${Process.myPid()}")

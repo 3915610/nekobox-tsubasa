@@ -14,6 +14,7 @@ import android.os.RemoteException
 import io.nekohasekai.sagernet.bg.TsubasaVpnService as Host
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.fmt.tsubasa.TsubasaBean
+import io.nekohasekai.sagernet.fmt.tsubasa.TsubasaPortInput
 import io.nekohasekai.sagernet.ktx.Logs
 import java.util.UUID
 
@@ -50,6 +51,8 @@ object TsubasaInstance {
             putBoolean("obfs", bean.obfs ?: false)
             putInt("paths", bean.paths ?: 4)
             putString("extra", bean.extra.orEmpty())
+            putString("portRange", TsubasaPortInput.range(bean.portRange).orEmpty())
+            putInt("portHopSeconds", TsubasaPortInput.hopSeconds(bean.portHopSeconds?.toString()))
             putBoolean("proxyApps", DataStore.proxyApps)
             putBoolean("bypass", DataStore.bypass)
             putString("individual", DataStore.individual)
