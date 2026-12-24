@@ -61,6 +61,19 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
     @Volatile private var engineState = "connecting"
     private var speedJob: kotlinx.coroutines.Job? = null
 
+    @Synchronized
+    internal fun postTsubasaNotificationSpeed(job: kotlinx.coroutines.Job, speed: SpeedDisplayData) {
+        val data = service?.data ?: return
+        // The same instance can reconnect while an old sample is waiting for Main.
+        if (job !== speedJob || !job.isActive || engineState != "connected" ||
+            data.proxy !== this || data.state != BaseService.State.Connected) {
+            return
+        }
+        data.notification?.apply {
+            if (listenPostSpeed) postNotificationSpeedUpdate(speed)
+        }
+    }
+
     fun tsubasaUrlTest(): Int {
         check(engineState == "connected") { "tsubasa: $engineState" }
         val ctx = DataStore.vpnService ?: error("tsubasa: VPN service unavailable ($engineState)")

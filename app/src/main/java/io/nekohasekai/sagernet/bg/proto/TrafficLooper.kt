@@ -189,13 +189,19 @@ class TrafficLooper
 internal suspend fun ProxyInstance.broadcastTsubasaSpeed(speed: SpeedDisplayData) {
     val data = service?.data ?: return
     val foreground = SagerConnection.CONNECTION_ID_MAIN_ACTIVITY_FOREGROUND
-    if (data.proxy !== this || data.state != BaseService.State.Connected ||
-        !data.binder.callbackIdMap.containsValue(foreground)) return
-    data.binder.broadcast { b ->
-        if (data.proxy === this@broadcastTsubasaSpeed &&
-            data.state == BaseService.State.Connected &&
-            data.binder.callbackIdMap[b] == foreground) {
-            b.cbSpeedUpdate(speed)
+    if (data.proxy !== this || data.state != BaseService.State.Connected) return
+    if (data.binder.callbackIdMap.containsValue(foreground)) {
+        data.binder.broadcast { b ->
+            if (data.proxy === this@broadcastTsubasaSpeed &&
+                data.state == BaseService.State.Connected &&
+                data.binder.callbackIdMap[b] == foreground) {
+                b.cbSpeedUpdate(speed)
+            }
         }
+    }
+
+    val samplingJob = currentCoroutineContext()[Job] ?: return
+    withContext(Dispatchers.Main.immediate) {
+        postTsubasaNotificationSpeed(samplingJob, speed)
     }
 }
