@@ -59,11 +59,11 @@ NekoBox + Tsubasa 是 NekoBox 的 Android 分支，原生支持 Tsubasa 协议�
 
 ## 已知限制
 
-Tsubasa 与 sing-box 共享节点管理界面，但不共享出站链。分应用代理可以选择哪些应用使用 VPN；进入 Tsubasa VPN 的流量则全部经过隧道，不再交由 sing-box 分流。
+Tsubasa 节点是**全流量隧道**：连上后，进入 VPN 的流量全部经过 Tsubasa 隧道出站。它与 sing-box 共享节点管理界面，但不进入 sing-box 出站链，因此 **sing-box 的规则分流和链式代理对 Tsubasa 节点不起作用**，无法按域名/IP 把流量分到直连或其他节点。**分应用代理有用**：它在系统层面控制哪些应用走 VPN，未选中的应用直连，不受上述限制影响。
 
 | 范围 | 行为与替代方式 |
 | --- | --- |
-| 出站与路由 | Tsubasa 节点不进入 sing-box 出站链，因此不能用于链式代理、选择器或 sing-box 路由分流。 |
+| 出站与路由 | Tsubasa 节点不进入 sing-box 出站链，不能用于链式代理、选择器或 sing-box 规则分流。需要分流时改用 sing-box 节点，或用分应用代理按应用划分。 |
 | 流量统计 | 不显示直连速率，Clash API 流量页也不包含 Tsubasa 流量。请在通知栏查看隧道速率与累计流量，在节点列表查看节点统计。 |
 | 延迟测试 | Tsubasa 节点不支持 TCP ping，分组 URL 测试对这类节点会报错。请先连接节点，再使用界面底部的延迟测试。 |
 | 本地代理 | 隧道本身基于 UDP，但本地 `2080` 端口的 SOCKS5 接口不支持 `UDP ASSOCIATE`。 |
