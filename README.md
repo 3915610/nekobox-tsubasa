@@ -1,5 +1,21 @@
 # NekoBox + Tsubasa
 
+## 相关仓库
+
+| 用途 | 仓库 | 下载 / 使用 |
+| --- | --- | --- |
+| Android 客户端 | [3915610/nekobox-tsubasa](https://github.com/3915610/nekobox-tsubasa) | [下载 APK（Releases）](https://github.com/3915610/nekobox-tsubasa/releases) |
+| Windows 客户端 | [3915610/v2rayN](https://github.com/3915610/v2rayN) | [下载 Windows x64 ZIP（Releases）](https://github.com/3915610/v2rayN/releases) |
+| 服务端协议与一键部署 | [3915610/tsubasa](https://github.com/3915610/tsubasa) | 见下方一键部署命令 |
+
+服务端一键部署（Linux，root 执行）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/3915610/tsubasa/main/deploy/install.sh | sudo bash -s --
+```
+
+部署完成后把输出的 `tsubasa://import/v1/…` 导入链接粘贴到 Android 或 Windows 客户端即可。
+
 NekoBox + Tsubasa 是支持 Tsubasa 协议的 Android 客户端，可在同一节点列表中管理和切换 Tsubasa 与 sing-box 节点。
 
 **[下载 Android APK：3915610/nekobox-tsubasa Releases](https://github.com/3915610/nekobox-tsubasa/releases)** · **[服务端部署脚本：3915610/tsubasa](https://github.com/3915610/tsubasa)**
