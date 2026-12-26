@@ -35,7 +35,7 @@ curl -fsSL https://raw.githubusercontent.com/3915610/tsubasa/main/deploy/install
 
 ## 下载与安装
 
-从 [Releases](https://github.com/3915610/nekobox-tsubasa/releases) 下载最新 APK。当前版本为 **`v1.4.2-tsubasa.16`**（`versionCode 251`），仅支持 `arm64-v8a`，包名为 `moe.nb4a`。APK 内置 tsubasa 引擎 `312.25` 以及 `geosite` 和 `geoip` 规则集。
+从 [Releases](https://github.com/3915610/nekobox-tsubasa/releases) 下载最新 APK。当前版本为 **`v1.4.2-tsubasa.17`**（`versionCode 252`），仅支持 `arm64-v8a`，包名为 `moe.nb4a`。APK 内置 tsubasa 引擎 `312.25` 以及 `geosite` 和 `geoip` 规则集。
 
 - **首次安装**：确认设备支持 `arm64-v8a`，下载并安装 APK。
 - **从官方版迁移**：本项目使用自签名，不能覆盖官方版。请先在官方版导出备份并确认文件已保存，再卸载官方版、安装本版并导入备份。
@@ -54,6 +54,8 @@ curl -fsSL https://raw.githubusercontent.com/3915610/tsubasa/main/deploy/install
 ## 端口跳跃
 
 `Port Range` 决定**跳到哪里**，`Port Hop Seconds` 决定**多久跳一次**。只填端口段不会启用跳跃；间隔为 `0` 时关闭，启用时至少为 `5` 秒。
+
+高丢包线路（丢包 10% 以上）建议间隔 **30 秒**、Paths **4**、FEC 开启：10 秒跳跃在高丢包下换会话代价占比更高；252 起 packet FEC 定额按 generation 实际大小缩放，低速/QUIC 流量不再产生数倍冗余。
 
 例如，将端口段设为 `15300-15307`、间隔设为 `30`。客户端每 30 秒将**新会话的握手目的端口**推进到下一个端口，到段尾后回到段首。**从 versionCode 250 起，到点即跳，空闲时也跳。** 切换时先建立新会话，再排空旧会话（make-before-break），已有数据流不会因正常轮换而中断。
 
