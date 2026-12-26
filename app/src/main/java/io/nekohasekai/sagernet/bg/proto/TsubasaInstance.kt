@@ -15,6 +15,8 @@ import io.nekohasekai.sagernet.bg.TsubasaVpnService as Host
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.fmt.tsubasa.TsubasaBean
 import io.nekohasekai.sagernet.fmt.tsubasa.TsubasaPortInput
+import io.nekohasekai.sagernet.fmt.tsubasa.normalizedLook
+import io.nekohasekai.sagernet.fmt.tsubasa.normalizedLookName
 import io.nekohasekai.sagernet.ktx.Logs
 import java.util.UUID
 
@@ -51,6 +53,9 @@ object TsubasaInstance {
             putBoolean("obfs", bean.obfs ?: false)
             putInt("paths", bean.paths ?: 4)
             putString("extra", bean.extra.orEmpty())
+            val mode = normalizedLook(bean.look)
+            putString("look", mode)
+            putString("lookName", normalizedLookName(mode, bean.lookName))
             putString("portRange", TsubasaPortInput.range(bean.portRange).orEmpty())
             putInt("portHopSeconds", TsubasaPortInput.hopSeconds(bean.portHopSeconds?.toString()))
             putBoolean("proxyApps", DataStore.proxyApps)

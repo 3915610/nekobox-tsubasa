@@ -35,7 +35,7 @@ curl -fsSL https://raw.githubusercontent.com/3915610/tsubasa/main/deploy/install
 
 ## 下载与安装
 
-从 [Releases](https://github.com/3915610/nekobox-tsubasa/releases) 下载最新 APK。当前版本为 **`v1.4.2-tsubasa.15`**（`versionCode 250`），仅支持 `arm64-v8a`，包名为 `moe.nb4a`。APK 内置 `geosite` 和 `geoip` 规则集。
+从 [Releases](https://github.com/3915610/nekobox-tsubasa/releases) 下载最新 APK。当前版本为 **`v1.4.2-tsubasa.16`**（`versionCode 251`），仅支持 `arm64-v8a`，包名为 `moe.nb4a`。APK 内置 tsubasa 引擎 `312.25` 以及 `geosite` 和 `geoip` 规则集。
 
 - **首次安装**：确认设备支持 `arm64-v8a`，下载并安装 APK。
 - **从官方版迁移**：本项目使用自签名，不能覆盖官方版。请先在官方版导出备份并确认文件已保存，再卸载官方版、安装本版并导入备份。
@@ -43,9 +43,13 @@ curl -fsSL https://raw.githubusercontent.com/3915610/tsubasa/main/deploy/install
 
 ## 快速开始
 
-1. **导入节点**：复制服务端输出的整条 `tsubasa://import/v1/<Base64URL 编码的 JSON>` 链接，在客户端粘贴导入。也可手动新建 Tsubasa 节点，按服务端配置填写地址、端口、密码和 Obfs 等参数。
+1. **导入节点**：复制服务端输出的整条 `tsubasa://import/v1/<Base64URL 编码的 JSON>` 链接，在客户端粘贴导入。也可手动新建 Tsubasa 节点，按服务端配置填写地址、端口和密码。
 2. **启动连接**：选中节点并启动 VPN。若只需部分应用走隧道，使用分应用代理设置。
 3. **验证连接**：连接后使用界面底部的延迟测试，在通知栏查看隧道速率。需要本地代理的应用可使用 `127.0.0.1:2080`；SOCKS5 和 HTTP 共用端口，实际端口以客户端设置为准。
+
+在 Tsubasa 节点设置中启用 **Obfs** 时，312.25 服务端会自动应答，无需开启 `-obfs`；连接旧服务端时，服务端仍须开启 `-obfs`。
+
+同一设置页的 **QUIC Look** 开关位于 Obfs 下方，默认关闭。开启后，它替代 Obfs，使会话呈现浏览器 QUIC 握手和后续短头包的外观，两者不能同时启用。可在 **Look Name (optional)** 填写支持 HTTP/3 的站点名，也可留空。312.25 服务端自动应答；旧服务端须同样配置 `look`。
 
 ## 端口跳跃
 
@@ -72,7 +76,9 @@ curl -fsSL https://raw.githubusercontent.com/3915610/tsubasa/main/deploy/install
 | 服务器、端口 | `servers` | 字符串数组，如 `["example.com:15300"]`；首项也可写成 `host:起-止` |
 | 密码 | `password` | 与服务端一致 |
 | FEC | `fec` | 布尔值，控制前向纠错 |
-| Obfs | `obfs` | 布尔值，须与服务端的混淆设置一致 |
+| Obfs | `obfs` | 布尔值；客户端启用后，312.25 服务端自动应答，旧服务端仍须开启 `-obfs` |
+| QUIC Look | `look` | 可选字符串；`quic` 启用 QUIC 外观并替代 Obfs，留空或省略则关闭 |
+| Look Name | `lookName` | 可选站点名，仅在 `look` 为 `quic` 时生效；所填站点须支持 HTTP/3 |
 | Paths | `paths` | 路径数，整数 `1`–`16`；单路径也可跳跃 |
 | Port Range | `portRange` | 字符串，格式为 `起-止`，如 `15300-15307` |
 | Port Hop Seconds | `portHopSeconds` | 整数秒；`0` 关闭，启用时至少为 `5` |
@@ -81,6 +87,7 @@ curl -fsSL https://raw.githubusercontent.com/3915610/tsubasa/main/deploy/install
 
 - **路由**：Tsubasa（tu）节点是全流量隧道，进入 VPN 的流量不经过 sing-box 路由，因此规则分流和链式代理不起作用。分应用代理仍然有效：它控制的是哪些应用进入 VPN。
 - **本地代理**：隧道本身使用 UDP，但本地 SOCKS5 / HTTP 代理不支持 UDP 转发。
+- **隧道传输**：Android 客户端固定使用 UDP，不提供 `faketcp` 或 `auto`。端口跳跃只在 UDP 上执行，`faketcp` 与端口跳跃不兼容。
 - **统计与测试**：不显示直连速率，不支持 TCP ping。请使用通知栏的隧道速率、节点列表流量统计和连接后的底部延迟测试。
 - **跳跃范围**：跳跃不能解决整个 IP 或整段 UDP 被限速的问题，也不能保证首次连接在入口不可达时成功。
 

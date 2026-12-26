@@ -114,6 +114,7 @@ class TsubasaVpnService : VpnService() {
                 "" -> "empty/absent"
                 else -> "custom"
             })
+            append(if (c.optString("look") == "quic") " look=quic" else " look=none")
         }
     }
 
@@ -194,6 +195,8 @@ class TsubasaVpnService : VpnService() {
                 extra = data.getString("extra").orEmpty()
                 portRange = TsubasaPortInput.range(data.getString("portRange")).orEmpty()
                 portHopSeconds = TsubasaPortInput.hopSeconds(data.getInt("portHopSeconds", 0).toString())
+                look = io.nekohasekai.sagernet.fmt.tsubasa.normalizedLook(data.getString("look"))
+                lookName = io.nekohasekai.sagernet.fmt.tsubasa.normalizedLookName(look, data.getString("lookName"))
                 initializeDefaultValues()
             }
             Log.i(TAG, "resolve session=$id pid=${Process.myPid()}")

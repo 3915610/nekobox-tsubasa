@@ -27,6 +27,15 @@
         <SwitchPreference
             app:key="tsubasaObfs"
             app:title="Obfs" />
+        <SwitchPreference
+            app:key="tsubasaLookQuic"
+            app:title="QUIC Look"
+            app:summary="Replaces Obfs and gives the session the appearance of browser QUIC traffic." />
+        <EditTextPreference
+            app:key="tsubasaLookName"
+            app:dependency="tsubasaLookQuic"
+            app:title="Look Name (optional)"
+            app:useSimpleSummaryProvider="true" />
         <EditTextPreference
             app:key="tsubasaPaths"
             app:title="Paths (1-16)"

@@ -6,12 +6,15 @@ import android.view.inputmethod.EditorInfo
 import android.widget.Toast
 import androidx.preference.EditTextPreference
 import androidx.preference.PreferenceFragmentCompat
+import androidx.preference.SwitchPreference
 import io.nekohasekai.sagernet.Key
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.preference.EditTextPreferenceModifiers
 import io.nekohasekai.sagernet.fmt.tsubasa.TsubasaBean
 import io.nekohasekai.sagernet.fmt.tsubasa.TsubasaPortInput
+import io.nekohasekai.sagernet.fmt.tsubasa.normalizedLook
+import io.nekohasekai.sagernet.fmt.tsubasa.normalizedLookName
 
 class TsubasaSettingsActivity : ProfileSettingsActivity<TsubasaBean>() {
 
@@ -23,7 +26,10 @@ class TsubasaSettingsActivity : ProfileSettingsActivity<TsubasaBean>() {
         DataStore.serverPort = serverPort
         DataStore.serverPassword = password
         DataStore.profileCacheStore.putBoolean("tsubasaFec", fec)
-        DataStore.profileCacheStore.putBoolean("tsubasaObfs", obfs)
+        val mode = normalizedLook(look)
+        DataStore.profileCacheStore.putBoolean("tsubasaObfs", mode != "quic" && obfs == true)
+        DataStore.profileCacheStore.putBoolean("tsubasaLookQuic", mode == "quic")
+        DataStore.profileCacheStore.putString("tsubasaLookName", normalizedLookName(mode, lookName))
         DataStore.profileCacheStore.putString("tsubasaPaths", (paths ?: 4).coerceIn(1, 16).toString())
         DataStore.profileCacheStore.putString("tsubasaExtra", extra)
         DataStore.profileCacheStore.putString("tsubasaPortRange", TsubasaPortInput.range(portRange).orEmpty())
@@ -41,7 +47,9 @@ class TsubasaSettingsActivity : ProfileSettingsActivity<TsubasaBean>() {
         if (endpoint != null) serverPort = endpoint.port
         password = DataStore.serverPassword
         fec = DataStore.profileCacheStore.getBoolean("tsubasaFec", true)
-        obfs = DataStore.profileCacheStore.getBoolean("tsubasaObfs", false)
+        look = if (DataStore.profileCacheStore.getBoolean("tsubasaLookQuic", false)) "quic" else ""
+        lookName = normalizedLookName(look, DataStore.profileCacheStore.getString("tsubasaLookName"))
+        obfs = look != "quic" && DataStore.profileCacheStore.getBoolean("tsubasaObfs", false)
         paths = DataStore.profileCacheStore.getString("tsubasaPaths")
             ?.trim()?.toIntOrNull()?.coerceIn(1, 16) ?: 4
         extra = DataStore.profileCacheStore.getString("tsubasaExtra", "") ?: ""
@@ -58,6 +66,16 @@ class TsubasaSettingsActivity : ProfileSettingsActivity<TsubasaBean>() {
         rootKey: String?,
     ) {
         addPreferencesFromResource(R.xml.tsubasa_preferences)
+
+        val obfsSwitch = findPreference<SwitchPreference>("tsubasaObfs")!!
+        val lookSwitch = findPreference<SwitchPreference>("tsubasaLookQuic")!!
+        obfsSwitch.isEnabled = !lookSwitch.isChecked
+        lookSwitch.setOnPreferenceChangeListener { _, newValue ->
+            val enabled = newValue == true
+            if (enabled) obfsSwitch.isChecked = false
+            obfsSwitch.isEnabled = !enabled
+            true
+        }
 
         val rangePreference = findPreference<EditTextPreference>("tsubasaPortRange")!!
         rangePreference.bindPortText()

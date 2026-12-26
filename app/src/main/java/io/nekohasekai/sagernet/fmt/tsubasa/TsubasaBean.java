@@ -18,6 +18,8 @@ public class TsubasaBean extends AbstractBean {
     public String extra;
     public String portRange;
     public Integer portHopSeconds;
+    public String look;
+    public String lookName;
 
     @Override
     public void initializeDefaultValues() {
@@ -30,11 +32,13 @@ public class TsubasaBean extends AbstractBean {
         if (extra == null) extra = "";
         if (portRange == null) portRange = "";
         if (portHopSeconds == null) portHopSeconds = 0;
+        if (look == null) look = "";
+        if (lookName == null) lookName = "";
     }
 
     @Override
     public void serialize(ByteBufferOutput output) {
-        output.writeInt(1);
+        output.writeInt(2);
         super.serialize(output);
         output.writeString(password);
         output.writeBoolean(fec);
@@ -43,6 +47,8 @@ public class TsubasaBean extends AbstractBean {
         output.writeString(extra);
         output.writeString(portRange == null ? "" : portRange);
         output.writeInt(portHopSeconds == null ? 0 : portHopSeconds);
+        output.writeString(look == null ? "" : look);
+        output.writeString(lookName == null ? "" : lookName);
     }
 
     @Override
@@ -56,6 +62,8 @@ public class TsubasaBean extends AbstractBean {
         extra = input.readString();
         portRange = version >= 1 ? input.readString() : "";
         portHopSeconds = version >= 1 ? input.readInt() : 0;
+        look = version >= 2 ? input.readString() : "";
+        lookName = version >= 2 ? input.readString() : "";
     }
 
     @Override
