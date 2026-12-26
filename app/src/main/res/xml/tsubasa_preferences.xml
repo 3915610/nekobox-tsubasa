@@ -34,8 +34,8 @@
         <EditTextPreference
             app:key="tsubasaLookName"
             app:dependency="tsubasaLookQuic"
-            app:title="Look Name (optional)"
-            app:useSimpleSummaryProvider="true" />
+            app:title="Look Name"
+            app:summary="Required for QUIC Look. Enter the name of a site that serves HTTP/3." />
         <EditTextPreference
             app:key="tsubasaPaths"
             app:title="Paths (1-16)"

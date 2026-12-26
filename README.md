@@ -49,7 +49,7 @@ curl -fsSL https://raw.githubusercontent.com/3915610/tsubasa/main/deploy/install
 
 在 Tsubasa 节点设置中启用 **Obfs** 时，312.25 服务端会自动应答，无需开启 `-obfs`；连接旧服务端时，服务端仍须开启 `-obfs`。
 
-同一设置页的 **QUIC Look** 开关位于 Obfs 下方，默认关闭。开启后，它替代 Obfs，使会话呈现浏览器 QUIC 握手和后续短头包的外观，两者不能同时启用。可在 **Look Name (optional)** 填写支持 HTTP/3 的站点名，也可留空。312.25 服务端自动应答；旧服务端须同样配置 `look`。
+同一设置页的 **QUIC Look** 开关位于 Obfs 下方，默认关闭。开启后，它替代 Obfs，使会话呈现浏览器 QUIC 握手和后续短头包的外观，两者不能同时启用。开启 QUIC Look 时，必须在 **Look Name** 中填写支持 HTTP/3 的站点名；留空会报错，无法建立连接。312.25 服务端自动应答；旧服务端须同样配置 `look`。
 
 ## 端口跳跃
 
@@ -78,7 +78,7 @@ curl -fsSL https://raw.githubusercontent.com/3915610/tsubasa/main/deploy/install
 | FEC | `fec` | 布尔值，控制前向纠错 |
 | Obfs | `obfs` | 布尔值；客户端启用后，312.25 服务端自动应答，旧服务端仍须开启 `-obfs` |
 | QUIC Look | `look` | 可选字符串；`quic` 启用 QUIC 外观并替代 Obfs，留空或省略则关闭 |
-| Look Name | `lookName` | 可选站点名，仅在 `look` 为 `quic` 时生效；所填站点须支持 HTTP/3 |
+| Look Name | `lookName` | `look` 为 `quic` 时必填，须填写支持 HTTP/3 的站点名；未启用时应留空或省略 |
 | Paths | `paths` | 路径数，整数 `1`–`16`；单路径也可跳跃 |
 | Port Range | `portRange` | 字符串，格式为 `起-止`，如 `15300-15307` |
 | Port Hop Seconds | `portHopSeconds` | 整数秒；`0` 关闭，启用时至少为 `5` |

@@ -69,10 +69,20 @@ class TsubasaSettingsActivity : ProfileSettingsActivity<TsubasaBean>() {
 
         val obfsSwitch = findPreference<SwitchPreference>("tsubasaObfs")!!
         val lookSwitch = findPreference<SwitchPreference>("tsubasaLookQuic")!!
+        val lookNamePreference = findPreference<EditTextPreference>("tsubasaLookName")!!
         obfsSwitch.isEnabled = !lookSwitch.isChecked
         lookSwitch.setOnPreferenceChangeListener { _, newValue ->
             val enabled = newValue == true
-            if (enabled) obfsSwitch.isChecked = false
+            if (enabled) {
+                obfsSwitch.isChecked = false
+                if (lookNamePreference.text.isNullOrBlank()) {
+                    Toast.makeText(
+                        lookNamePreference.context,
+                        "QUIC Look requires a Look Name. Enter the name of a site that serves HTTP/3.",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
             obfsSwitch.isEnabled = !enabled
             true
         }
