@@ -35,7 +35,7 @@ curl -fsSL https://raw.githubusercontent.com/3915610/tsubasa/main/deploy/install
 
 ## 下载与安装
 
-从 [Releases](https://github.com/3915610/nekobox-tsubasa/releases) 下载最新 APK。当前版本为 **`v1.4.2-tsubasa.17`**（`versionCode 252`），仅支持 `arm64-v8a`，包名为 `moe.nb4a`。APK 内置 tsubasa 引擎 `312.25` 以及 `geosite` 和 `geoip` 规则集。
+从 [Releases](https://github.com/3915610/nekobox-tsubasa/releases) 下载最新 APK。当前版本为 **`v1.4.2-tsubasa.18`**（`versionCode 253`），仅支持 `arm64-v8a`，包名为 `moe.nb4a`。APK 内置 tsubasa 引擎 `312.25` 以及 `geosite` 和 `geoip` 规则集。
 
 - **首次安装**：确认设备支持 `arm64-v8a`，下载并安装 APK。
 - **从官方版迁移**：本项目使用自签名，不能覆盖官方版。请先在官方版导出备份并确认文件已保存，再卸载官方版、安装本版并导入备份。
@@ -105,4 +105,4 @@ curl -fsSL https://raw.githubusercontent.com/3915610/tsubasa/main/deploy/install
 
 请到 [客户端 Issues](https://github.com/3915610/nekobox-tsubasa/issues) 提交问题，注明版本、端口模式和相关日志片段。请勿公开真实节点地址、密码或完整导入链接。
 
-许可证：客户端采用 GPL-3.0；Tsubasa 引擎采用 PolyForm Noncommercial，商用需另获授权。
+许可证：客户端采用 GPL-3.0；Tsubasa 引擎采用 PolyForm Noncommercial 1.0.0，商用需另获授权。引擎许可证全文与 Required Notice 见 [licenses/tsubasa/LICENSE](licenses/tsubasa/LICENSE) 与 [licenses/tsubasa/NOTICE](licenses/tsubasa/NOTICE)，APK 内 `assets/licenses/tsubasa/` 亦含同样两份文件。
